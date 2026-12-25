@@ -219,6 +219,25 @@ def derive(password, salt, iterations):
     return PBKDF2HMAC(hashes.SHA256(), 32, salt, iterations).derive(password.encode())
 
 
+def news(before, after, today):
+    """What changed for today and later, only in days that had been read before."""
+    old, out = {d["date"]: d for d in before}, []
+    for d in after:
+        o = old.get(d["date"])
+        if not o or d["date"] < today.isoformat():
+            continue
+        gone = lambda x: {p["name"] for p in x["people"] if p["type"] == "absent"}
+        kinds = lambda x: {(l["absent"], l["cls"], l["hour"]): l["kind"] for l in x["lessons"]}
+        a, b = kinds(o), kinds(d)
+        item = {"date": d["date"], "absent": len(gone(d) - gone(o)), "back": len(gone(o) - gone(d)),
+                "cancel": sum(k == "cancel" and a.get(x) != "cancel" for x, k in b.items()),
+                "open": sum(k == "open" and a.get(x) != "open" for x, k in b.items()),
+                "solved": sum(k in ("sub", "split") and a.get(x) in ("cancel", "open") for x, k in b.items())}
+        if any(v for k, v in item.items() if k != "date"):
+            out.append(item)
+    return out
+
+
 def tidy(password):
     """Drop what a paste adds unseen: spaces and line breaks at the ends, direction marks. login.js does the same."""
     return unicodedata.normalize("NFC", re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\r\n]", "", password).strip())
@@ -298,7 +317,9 @@ def main():
         req = urllib.request.Request(f"https://docs.google.com/document/d/{m[1]}/export?format=html", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
             html = r.read().decode("utf-8", "replace")
+        before = json.loads(json.dumps(state["days"]))
         changed, notes = merge(state, read_table(html, now.date()), now)
+        state["news"] = {"since": ok, "at": stamp, "items": news(before, state["days"], now.date())}
         state["sync"] = {"okAt": stamp, "triedAt": stamp, "status": "ok", "note": "; ".join(notes)}
         print(f"Read ok. Days changed: {changed}. Notes: {len(notes)}. Days stored: {len(state['days'])}.")
     except Exception as e:
