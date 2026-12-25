@@ -20,11 +20,12 @@
   <button>כניסה</button><p id="msg" role="alert"></p></form></div>
 <div id="app" hidden>
 <header class="topbar"><div class="in"><a class="home" href="#main"><img src="logo.webp" alt="" width="44" height="44"><span><b>דרכא לאמנויות ולמדעים</b><small>טירת כרמל</small></span></a>
-<nav aria-label="ניווט בדף"><a href="#todo">דורש טיפול</a><a href="#today">היום</a><a href="#heat">מפת עומס</a><a href="#flow">לפי שעות</a><a href="#leaders">מילויי מקום</a><a href="#daily">סיכום תקופה</a><a href="#classes">כיתות</a><a href="#profile">כרטיס מורה</a><a href="#report">דוח חודשי</a></nav><button id="out" type="button">יציאה</button></div></header>
+<nav aria-label="ניווט בדף"><a href="#now">עכשיו</a><a href="#todo">דורש טיפול</a><a href="#today">היום</a><a href="#heat">מפת עומס</a><a href="#flow">לפי שעות</a><a href="#leaders">מילויי מקום</a><a href="#daily">סיכום תקופה</a><a href="#classes">כיתות</a><a href="#profile">כרטיס מורה</a><a href="#report">דוח חודשי</a></nav><button id="out" type="button">יציאה</button></div></header>
 <main class="sb" id="main">
   <section class="intro"><h1>דאשבורד סטטוס בית הספר</h1>
     <p class="mut">נתונים עד <span data-draw="last">—</span> · הגאנט נקרא לאחרונה: <span data-draw="sync">—</span></p>
     <p class="syncbad" hidden>הקריאה האחרונה לא הושלמה, ולכן ייתכן שחסרים עדכונים.</p></section>
+  <div class="card now" id="now"><h2>עכשיו</h2><div data-draw="now"></div></div>
   <div class="card todo" id="todo"><h2>דורש טיפול <span data-draw="todo-n"></span></h2>
     <p class="mut">היום וביום הלימודים הבא</p><div data-draw="todo"></div></div>
   <div class="card" id="today" data-embeddable><div class="who"><h2>תמונת מצב יומית</h2>

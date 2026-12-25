@@ -217,6 +217,11 @@ dash.draw('grades',(box)=>{const r=dash.data('grades');box.replaceChildren();if(
 dash.draw('teachers',(tb)=>{const r=dash.data('teachers');tb.replaceChildren();if(r.status!=='ok')return;
   r.data.forEach(d=>{const tr=el('tr');tr.dataset.key=d.name;tr.append(el('td',0,d.name),el('td',0,d.covers),el('td',0,d.absentDays),el('td',0,d.replaced));tb.append(tr)})});
 /* ---- management view: open items, day flow, message, classes, substitutes, lessons held, report ---- */
+const BELLS=[[1,'08:20','09:05'],[2,'09:05','09:50'],[3,'10:10','10:55'],[4,'10:55','11:40'],[5,'11:55','12:40'],[6,'12:40','13:25'],[7,'13:30','14:10'],[8,'14:10','14:50'],[9,'14:55','15:35']];
+const bell=(h)=>BELLS.find(b=>b[0]===+h);
+const clock=()=>new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit'});
+const mins=(t)=>+t.slice(0,2)*60+ +t.slice(3);
+const times=(b)=>{const x=el('bdi',0,`${b[1]}–${b[2]}`);x.dir='ltr';return x};
 const GR='זחטי',gradeOf=(c)=>c.length===1?`שכבת ${c}'`:c;
 const names=(d,t)=>d.people.filter(p=>t.includes(p.type)).map(p=>p.name);
 const norm=(d)=>({date:d.date,people:arr(d.people),lessons:arr(d.lessons)});
@@ -256,7 +261,7 @@ dash.calc('flow',{inputs:['days','board'],fn:(days,board)=>{
 const outcome=(l)=>({sub:l.sub,swap:`${l.sub} (חילוף)`,cancel:'בוטל',split:'פוצל או אוחד',open:'טרם נמצא מחליף'})[l.kind];
 const message=()=>{const b=dash.data('board').data?.[0],ls=dash.data('flow').data||[];if(!b)return'';
   const out=[`*מילויי מקום, ${label(b.date)}*`];let h=null;
-  ls.forEach(l=>{if(l.hour!==h){h=l.hour;out.push('',`*שעה ${h}*`)}out.push(`${gradeOf(l.cls)}: ${outcome(l)}${l.kind==='swap'?'':`, במקום ${l.absent}`}`)});
+  ls.forEach(l=>{if(l.hour!==h){h=l.hour;out.push('',`*שעה ${h}*${bell(h)?` (${bell(h)[1]})`:''}`)}out.push(`${gradeOf(l.cls)}: ${outcome(l)}${l.kind==='swap'?'':`, במקום ${l.absent}`}`)});
   if(!ls.length)out.push('','אין מילויי מקום.');return out.join('\n')};
 
 const hurt=(ds)=>{const m={};ds.forEach(d=>d.lessons.forEach(l=>{if(l.kind!=='cancel'&&l.kind!=='split')return;
@@ -293,10 +298,25 @@ dash.draw('todo',(box)=>{const xs=dash.data('todo').data||[],some=(dash.data('da
     if(x.tips.length){const t=el('div','tips');t.append(el('small',0,'פנויים לפי המערכת:'));x.tips.forEach(p=>{const c=el('span','tip');c.append(el('b',0,p.name),el('small',0,p.why));t.append(c)});li.append(t)}
     ul.append(li)});box.append(ul)});
 dash.draw('todo-n',(e)=>{const n=(dash.data('todo').data||[]).length;e.textContent=n?n:''});
+const changes=(c,xs)=>xs.forEach(l=>{const li=el('li',l.kind);li.append(el('b',0,gradeOf(l.cls)),el('span',0,outcome(l)),el('small',0,`במקום ${l.absent}`));c.append(li)});
+let shown='';
+dash.draw('now',(box)=>{
+  box.replaceChildren();shown=todayIL();if(dash.data('days').status!=='ok')return;
+  const t=clock(),w=wd(shown),d=(dash.data('days').data||[]).find(x=>x.date===shown),big=(x)=>{const p=el('p','nowbig',x);box.append(p);return p};
+  if(w>4){big('אין לימודים היום');box.append(el('p','mut','יום הלימודים הבא: יום ראשון, 08:20.'));return}
+  const at=BELLS.find(b=>t>=b[1]&&t<b[2]),next=BELLS.find(b=>b[1]>t);
+  if(at){const p=big(`שיעור ${at[0]} `);p.append(times(at));const left=mins(at[2])-mins(t);box.append(el('p','mut',left===1?'נשארה דקה לסיום':`נשארו ${left} דקות לסיום`))}
+  else if(!next){big('יום הלימודים הסתיים');return}
+  else{const m=mins(next[1])-mins(t);big(next[0]===1?'יום הלימודים עוד לא התחיל':'הפסקה');box.append(el('p','mut',`שיעור ${next[0]} מתחיל ב־${next[1]}${m<=60?(m===1?', בעוד דקה':`, בעוד ${m} דקות`):''}`))}
+  const h=(at||next)[0];if(!d){box.append(el('p','calmline','עוד לא נקלטו מהגאנט נתונים להיום.'));return}
+  const xs=arr(d.lessons).filter(l=>l.hour===h);
+  if(!xs.length){box.append(el('p','calmline',`בגאנט לא רשומים שינויים בשיעור ${h}.`));return}
+  box.append(el('h3',0,at?'שינויים בשיעור הזה':`שינויים בשיעור ${h}`));const c=el('ul','flow');changes(c,xs);box.append(c)});
+setInterval(()=>{if(document.hidden||!shown)return;if(shown!==todayIL())dash.setParams({});else dash.draw('now')},20000);
 dash.draw('flow-day',(e)=>{const b=dash.data('board').data?.[0];e.textContent=b?label(b.date):'—'});
 dash.draw('flow',(box)=>{const ls=dash.data('flow').data||[];box.replaceChildren();if(!ls.length){box.append(el('p','mut','אין שינויים במערכת ביום הזה.'));return}
-  d3.groups(ls,l=>l.hour).forEach(([h,xs])=>{const r=el('div','row'),b=el('b','lv',h),c=el('ul','flow');b.append(el('small',0,'שעה'));
-    xs.forEach(l=>{const li=el('li',l.kind);li.append(el('b',0,gradeOf(l.cls)),el('span',0,outcome(l)),el('small',0,`במקום ${l.absent}`));c.append(li)});r.append(b,c);box.append(r)})});
+  d3.groups(ls,l=>l.hour).forEach(([h,xs])=>{const r=el('div','row'),b=el('b','lv',h),c=el('ul','flow');const s=el('small',0,'שעה');b.append(s);if(bell(h)){const y=el('small');y.append(times(bell(h)));b.append(y)}
+    changes(c,xs);r.append(b,c);box.append(r)})});
 dash.draw('msg',(e)=>{e.textContent=message()});
 dash.draw('classes',(box)=>{const xs=(dash.data('classes').data||[]).slice(0,10);box.replaceChildren();if(!xs.length){box.append(el('p','mut','לא נרשמו ביטולים או פיצולים החודש.'));return}
   const mx=Math.max(...xs.map(x=>x.cancel+x.split));xs.forEach(x=>{const b=el('div','bar'),t=el('div','track');
