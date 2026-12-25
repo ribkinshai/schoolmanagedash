@@ -1,10 +1,11 @@
 """Read the weekly schedule, merge it into the encrypted history and save docs/data.enc.json.
 Public logs: print counts only, never names."""
-import base64, json, os, re, sys, urllib.request
+import base64, csv, gzip, json, os, re, sys, unicodedata, urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -218,18 +219,26 @@ def derive(password, salt, iterations):
     return PBKDF2HMAC(hashes.SHA256(), 32, salt, iterations).derive(password.encode())
 
 
-def load(password):
+def tidy(password):
+    """Drop what a paste adds unseen: spaces and line breaks at the ends, direction marks. login.js does the same."""
+    return unicodedata.normalize("NFC", re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\r\n]", "", password).strip())
+
+
+def load(password, typed=None):
+    """-> state, salt, whether the stored file was locked with the untidied password"""
     if not OUT.exists():
-        return {"days": [], "sync": {}}, os.urandom(16)
+        return {"days": [], "sync": {}}, os.urandom(16), False
     box = json.loads(OUT.read_text())
     if os.environ.get("RESET_DATA") == "yes":
-        return {"days": [], "sync": {}}, os.urandom(16)
+        return {"days": [], "sync": {}}, os.urandom(16), False
     salt = unb64(box["salt"])
-    try:
-        raw = AESGCM(derive(password, salt, box["iter"])).decrypt(unb64(box["iv"]), unb64(box["data"]), None)
-    except Exception:
-        sys.exit("Cannot open the stored data: SITE_PASSWORD differs from the one it was saved with.")
-    return json.loads(raw), salt
+    for pw in dict.fromkeys([password, typed or password]):
+        try:
+            raw = AESGCM(derive(pw, salt, box["iter"])).decrypt(unb64(box["iv"]), unb64(box["data"]), None)
+            return json.loads(raw), salt, pw != password
+        except InvalidTag:
+            pass
+    sys.exit("Cannot open the stored data: SITE_PASSWORD differs from the one it was saved with. Run again with reset = yes.")
 
 
 def save(state, password, salt):
@@ -237,6 +246,22 @@ def save(state, password, salt):
     raw = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode()
     data = AESGCM(derive(password, salt, ITER)).encrypt(iv, raw, None)
     OUT.write_text(json.dumps({"v": 1, "iter": ITER, "salt": b64(salt), "iv": b64(iv), "data": b64(data)}))
+
+
+def read_timetable(text):
+    """Lines of: teacher,subject,day (א-ה),hour,class. A long table may be sent as gz: + base64."""
+    text = text.strip()
+    if text.startswith("gz:"):
+        text = gzip.decompress(unb64(text[3:])).decode()
+    rows = []
+    for i, r in enumerate(csv.reader(text.splitlines()), 1):
+        r = [clean(x) for x in r]
+        if not any(r) or r[0] == "מורה":
+            continue
+        if len(r) != 5 or r[2].strip("'") not in "אבגדהו" or not r[3].isdigit():
+            sys.exit(f"TIMETABLE: line {i} is not in the expected form.")
+        rows.append({"t": r[0], "s": r[1], "d": "אבגדהו".index(r[2].strip("'")), "h": int(r[3]), "c": r[4].replace("'", "").replace(" ", "")})
+    return rows
 
 
 def slot_start(now):
@@ -251,16 +276,21 @@ def slot_start(now):
 
 
 def main():
-    password, link = os.environ.get("SITE_PASSWORD", ""), os.environ.get("GANTT_URL", "")
+    typed, link = os.environ.get("SITE_PASSWORD", ""), os.environ.get("GANTT_URL", "")
+    password = tidy(typed)
     if len(password) < 12:
         sys.exit("SITE_PASSWORD is missing or shorter than 12 characters.")
     m = re.search(r"/document/d/([\w-]+)", link)
     if not m:
         sys.exit("GANTT_URL is missing or is not a Google document link.")
     now = datetime.now(TZ)
-    state, salt = load(password)
+    state, salt, relock = load(password, typed)
+    timetable = os.environ.get("TIMETABLE", "")
+    if timetable.strip():
+        state["timetable"] = read_timetable(timetable)
+        print("Timetable lines:", len(state["timetable"]))
     ok = state["sync"].get("okAt")
-    if os.environ.get("FORCE") != "yes" and ok and datetime.fromisoformat(ok) >= slot_start(now):
+    if os.environ.get("FORCE") != "yes" and not relock and ok and datetime.fromisoformat(ok) >= slot_start(now):
         print("Nothing due.")
         return
     stamp, failed = now.isoformat(timespec="seconds"), False
