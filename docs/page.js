@@ -22,18 +22,10 @@ const byHour=(a,b)=>a.hour-b.hour||GR.indexOf(a.cls[0])-GR.indexOf(b.cls[0])||a.
 const set=(x)=>{$('#main').classList.toggle('still',!('tab' in x));Object.assign(ui,x);render()};
 const fits=(c,x)=>c===x||(c.length===1&&x[0]===c)||(c.includes('הקבצה')&&x[0]===c[0]);
 
-/* ---- free substitutes, once a timetable is loaded ---- */
-const free=(d,hour,c,absent)=>{const tt=S.tt;if(!tt.length)return[];
-  const w=wd(d.date),off=new Set(people(d,'absent','activity')),busy=new Set(d.lessons.filter(l=>l.hour===hour&&l.sub).map(l=>l.sub)),load={},by={};
-  past().filter(x=>x.date.slice(0,7)===d.date.slice(0,7)).forEach(x=>x.lessons.forEach(l=>{if(l.kind==='sub')load[l.sub]=(load[l.sub]||0)+1}));
-  const subj=tt.find(x=>x.t===absent&&x.d===w&&x.h===hour)?.s;tt.forEach(x=>(by[x.t]??=[]).push(x));
-  return Object.entries(by).filter(([n,xs])=>n!==absent&&!off.has(n)&&!busy.has(n)&&xs.some(x=>x.d===w)&&!xs.some(x=>x.d===w&&x.h===hour)).map(([n,xs])=>{
-    const hs=xs.filter(x=>x.d===w).map(x=>x.h),knows=xs.some(x=>fits(c,x.c)),same=subj&&xs.some(x=>x.s===subj),mid=Math.min(...hs)<hour&&Math.max(...hs)>hour;
-    return{n,why:knows?'מכיר/ה את הכיתה':same?'אותו מקצוע':mid?'שעה חופשית':'לא מלמד/ת בשעה הזו',score:(knows?3:0)+(same?3:0)+(mid?2:0)-(load[n]||0)*.7}}).sort((a,b)=>b.score-a.score).slice(0,3)};
 const missing=(d)=>{ // lessons that still have nobody, and absences the schedule gives no details for
   const out=real(d).filter(bad).map(l=>({...l}));
   if(d.date>=today())people(d,'absent').filter(n=>!d.lessons.some(l=>l.absent===n)).forEach(n=>{
-    const xs=S.tt.filter(x=>x.t===n&&x.d===wd(d.date));if(xs.length)xs.forEach(x=>out.push({absent:n,cls:x.c,hour:x.h,kind:'open'}));else out.push({absent:n,kind:'nodetail',hour:99,cls:''})});
+    const xs=S.tt.filter(x=>x.c&&x.t===n&&x.d===wd(d.date));if(xs.length)xs.forEach(x=>out.push({absent:n,cls:x.c,hour:x.h,kind:'open'}));else out.push({absent:n,kind:'nodetail',hour:99,cls:''})});
   return out.sort((a,b)=>a.hour-b.hour)};
 
 /* ---- home ---- */
@@ -45,16 +37,15 @@ const home=()=>{
   const date=S.days.some(d=>d.date===ui.day)?ui.day:autoDay(),d=S.days.find(x=>x.date===date);
   if(!d)return[h('section','hero none',h('h1',0,'אין עדיין נתונים'))];
   const w=weekOf(date),isT=date===today(),gone=people(d,'absent'),miss=missing(d),open=miss.filter(l=>l.kind==='open').length,cut=miss.filter(l=>l.kind==='cancel').length,nod=miss.filter(l=>l.kind==='nodetail').length,done=real(d).filter(ok).length;
-  const alarm=open||cut,title=open?many(open,'שיעור אחד בלי מחליף','שיעורים בלי מחליף'):cut?many(cut,'שיעור אחד בוטל','שיעורים בוטלו'):nod?'חסר פירוט לשיעורים':done?'כל השיעורים מכוסים':'הכול כרגיל';
+  const alarm=open||cut,title=open?many(open+cut,'שיעור אחד בלי מחליף','שיעורים בלי מחליף'):cut?many(cut,'שיעור אחד בוטל','שיעורים בוטלו'):nod?'חסר פירוט לשיעורים':done?'כל השיעורים מכוסים':'הכול כרגיל';
   const weeks=[...new Set(S.days.map(x=>weekOf(x.date)))],wi=weeks.indexOf(w),go=(k)=>{const xs=S.days.filter(x=>weekOf(x.date)===weeks[k]);set({day:(k<wi?xs[xs.length-1]:xs[0]).date,cell:null})};
   const arrow=(k,label,ch)=>{const b=btn('arrow',()=>go(k),ch);b.setAttribute('aria-label',label);b.disabled=k<0||k>=weeks.length;return b};
   const strip=h('div','strip',arrow(wi-1,'השבוע הקודם','›'),[0,1,2,3,4].map(i=>{const x=add(w,i),b=btn(x===date?'on':'',()=>set({day:x,cell:null}),h('b',0,x===today()?'היום':DAY[i]+"'"),h('small',0,short(x)));b.disabled=!S.days.some(y=>y.date===x);if(x===date)b.setAttribute('aria-current','date');return b}),arrow(wi+1,'השבוע הבא','‹'));
   const stat=(n,t)=>h('div','stat',h('b',0,n),h('span',0,t));
   const hero=h('section','hero '+(alarm?'red':nod?'amber':'green'),h('div','when',h('span',0,`${isT?'היום, ':date===add(today(),1)?'מחר, ':''}${dayName(date)} ${short(date)}`),h('span','now',nowLine())),h('h1',0,title),
-    h('div','stats',stat(gone.length,'מורים חסרים'),stat(done,'שיעורים כוסו'),stat(open+cut,open?'בלי מענה':'בוטלו')));
+    h('div','stats',stat(gone.length,'מורים חסרים'),stat(done,'שיעורים כוסו'),stat(open+cut,open?'בלי מחליף':'בוטלו')));
   const who=h('section','card',h('h2',0,isT?'מי חסר היום:':date===add(today(),1)?'מי חסר מחר:':'מי חסר:'),gone.length?h('div','names',gone.map(n=>btn('name',()=>set({tab:'staff',who:n,q:''}),n))):h('p','fine','כולם נוכחים'));
-  const gap=h('section','card',h('h2',0,'שיעורים בלי מחליף'),miss.length?h('ul','gaps',miss.map(l=>{const tips=l.kind==='open'?free(d,l.hour,l.cls,l.absent):[];
-    return h('li',l.kind,h('b','hr',l.hour===99?'?':l.hour),h('div',0,h('b',0,l.cls?cls(l.cls):l.absent),h('span',0,l.kind==='nodetail'?'אין פירוט שיעורים בגאנט':`במקום ${l.absent}`),tips.length?h('div','tips',tips.map(t=>h('span',0,h('b',0,t.n),' '+t.why))):null),h('em',0,l.kind==='cancel'?'בוטל':l.kind==='open'?'אין מחליף':'לבדיקה'))})):h('p','fine','אין. הכול מכוסה'));
+  const gap=h('section','card',h('h2',0,'שיעורים בלי מחליף'),miss.length?h('ul','gaps',miss.map(l=>h('li',l.kind,h('b','hr',l.hour===99?'?':l.hour),h('div',0,h('b',0,l.cls?cls(l.cls):l.absent),h('span',0,l.kind==='nodetail'?'אין פירוט שיעורים בגאנט':`במקום ${l.absent}`)),h('em',0,l.kind==='cancel'?'בוטל':l.kind==='open'?'אין מחליף':'לבדיקה')))):h('p','fine','אין. הכול מכוסה'));
   return[strip,hero,h('div','two',who,gap),week(w,date),plan(d)]};
 
 const week=(w,date)=>{
@@ -89,7 +80,7 @@ const follow=()=>{const ds=inSpan(),ls=ds.flatMap(real),good=ls.filter(ok).lengt
   return[toggle(),h('div','kpis',h('section','card kpi',ring,h('span',0,'מהשיעורים שדרשו מחליף כוסו')),h('section','card kpi',h('b','num no',cut.length),h('span',0,cut.length===1?'שיעור בוטל':'שיעורים בוטלו')),h('section','card kpi',h('b','num',ds.length?Math.round(10*abs.reduce((a,b)=>a+b,0)/ds.length)/10:0),h('span',0,'חסרים ביום, בממוצע'))),
     h('div','two',h('section','card',h('h2',0,'מילאו הכי הרבה מקום'),helped.length?bars(helped,x=>x,'gold'):h('p','fine','אין')),h('section','card',h('h2',0,'מורים חסרים בכל יום'),chart)),
     h('div','two',h('section','card',h('h2',0,'איפה בוטלו שיעורים'),hurt.length?bars(hurt,cls,'redbar'):h('p','fine','לא בוטלו שיעורים')),held(ds))]};
-const held=(ds)=>{if(!S.tt.length)return null;const m={};ds.forEach(d=>{const plan=S.tt.filter(x=>x.d===wd(d.date)),gone=new Set();
+const held=(ds)=>{if(!S.tt.length)return null;const m={};ds.forEach(d=>{const plan=S.tt.filter(x=>x.c&&x.d===wd(d.date)),gone=new Set();
     d.lessons.filter(l=>l.kind==='cancel').forEach(l=>{const at=plan.filter(x=>x.h===l.hour&&fits(l.cls,x.c)),own=at.filter(x=>x.t===l.absent);(own.length?own:l.cls.length===2?at:[]).forEach(x=>gone.add(x))});
     plan.forEach(x=>[['c',x.c],['s',x.s||'לא צוין']].forEach(([k,n])=>{const y=m[k+n]||(m[k+n]={k,n,all:0,lost:0});y.all++;if(gone.has(x))y.lost++}))});
   const list=(k)=>{const xs=Object.values(m).filter(x=>x.k===k).map(x=>[x.n,Math.floor(100*(x.all-x.lost)/x.all)]).sort((a,b)=>a[1]-b[1]).slice(0,6);return h('ul','bars greenbar',xs.map(r=>{const i=h('i');i.style.width=r[1]+'%';return h('li',0,h('span',0,r[0]),h('div',0,i),h('b',0,r[1]+'%'))}))};
