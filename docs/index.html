@@ -16,15 +16,19 @@
   <img src="logo.webp" alt="דרכא לאמנויות ולמדעים, טירת כרמל" width="120" height="120">
   <h1>דאשבורד סטטוס בית הספר</h1><p>הכניסה לצוות המורשה בלבד</p>
   <label for="pw">סיסמה</label><input id="pw" type="password" autocomplete="current-password" required>
+  <label class="keep"><input id="see" type="checkbox"> להציג את הסיסמה</label>
   <label class="keep"><input id="keep" type="checkbox"> לזכור אותי במכשיר הזה</label>
   <button>כניסה</button><p id="msg" role="alert"></p></form></div>
 <div id="app" hidden>
-<header class="bar"><div class="in"><a class="home" href="#main"><img src="logo.webp" alt="" width="44" height="44"><span><b>דרכא לאמנויות ולמדעים</b><small>טירת כרמל</small></span></a>
-<nav aria-label="ניווט בדף"><a href="#today">היום</a><a href="#heat">מפת עומס</a><a href="#leaders">מילויי מקום</a><a href="#daily">סיכום תקופה</a><a href="#cancelled">שיעורים שבוטלו</a><a href="#profile">כרטיס מורה</a><a href="#teachers">כל המורים</a></nav><button id="out" type="button">יציאה</button></div></header>
+<header class="topbar"><div class="in"><a class="home" href="#main"><img src="logo.webp" alt="" width="44" height="44"><span><b>דרכא לאמנויות ולמדעים</b><small>טירת כרמל</small></span></a>
+<nav aria-label="ניווט בדף"><a href="#now">עכשיו</a><a href="#todo">דורש טיפול</a><a href="#today">היום</a><a href="#heat">מפת עומס</a><a href="#flow">לפי שעות</a><a href="#leaders">מילויי מקום</a><a href="#daily">סיכום תקופה</a><a href="#classes">כיתות</a><a href="#profile">כרטיס מורה</a><a href="#report">דוח חודשי</a></nav><button id="out" type="button">יציאה</button></div></header>
 <main class="sb" id="main">
   <section class="intro"><h1>דאשבורד סטטוס בית הספר</h1>
     <p class="mut">נתונים עד <span data-draw="last">—</span> · הגאנט נקרא לאחרונה: <span data-draw="sync">—</span></p>
     <p class="syncbad" hidden>הקריאה האחרונה לא הושלמה, ולכן ייתכן שחסרים עדכונים.</p></section>
+  <div class="card now" id="now"><h2>עכשיו</h2><div data-draw="now"></div></div>
+  <div class="card todo" id="todo"><h2>דורש טיפול <span data-draw="todo-n"></span></h2>
+    <p class="mut">היום וביום הלימודים הבא</p><div data-draw="todo"></div></div>
   <div class="card" id="today" data-embeddable><div class="who"><h2>תמונת מצב יומית</h2>
       <select class="dash-select" data-draw="day" aria-label="בחירת יום" data-source="days"></select></div>
     <p class="mut notoday" hidden>אין בגאנט נתונים להיום, ולכן מוצג היום האחרון שנקלט.</p>
@@ -42,6 +46,11 @@
       <p class="mut">כל משבצת מסכמת את כל הכיתות באותה שעה. המספר הוא כמות השיעורים שדרשו מענה.</p>
       <div class="key"><span><i class="ok"></i>התקיים כסדרו, לא נדרש מחליף</span><span><i></i>נדרש מענה</span><span><i class="c3"></i>לפחות שיעור אחד מתוכם נשאר בלי מחליף</span><span><i class="na"></i>אין נתונים</span></div>
       <div class="heat" data-draw="heat" data-source="slots daily"></div></div>
+
+  <div class="card" id="flow"><h2>מהלך היום לפי שעות: <span data-draw="flow-day">—</span></h2>
+    <p class="mut">כל השינויים במערכת. היום נבחר למעלה, בתמונת המצב היומית.</p><div class="rows" data-draw="flow"></div>
+    <div class="acts"><button class="btn" id="copy" type="button">העתקת הודעה לצוות</button><button class="btn alt" id="share" type="button" hidden>שיתוף בוואטסאפ</button><span id="copied" role="status"></span></div>
+    <details><summary>הצגת ההודעה</summary><pre class="msg" data-draw="msg"></pre></details></div>
 
   <div class="card" id="leaders" data-embeddable><h2>מי מילאו הכי הרבה מקום</h2>
     <p class="mut">מספר השיעורים שכל מורה מילא. חילופי שיעורים הדדיים לא נספרים.</p>
@@ -101,6 +110,15 @@
     <div class="key"><span><i></i>מורה מחליף</span><span><i class="c2"></i>פוצל או אוחד</span><span><i class="c3"></i>בוטל או נשלחו הביתה</span><span><i class="c4"></i>טרם נמצא מחליף</span></div>
     <div class="rows" data-draw="grades" data-source="grades"></div></div>
 
+  <div class="card" id="classes"><h2>הכיתות שנפגעו הכי הרבה: <span data-draw="classes-when">—</span></h2>
+    <p class="mut">שיעור שנרשם לשכבה שלמה או להקבצה מופיע בנפרד.</p>
+    <div class="key"><span><i class="c3"></i>בוטל</span><span><i class="c2"></i>פוצל או אוחד</span></div><div class="rows" data-draw="classes"></div></div>
+
+  <div class="card" id="held"><h2>אחוז השיעורים שהתקיימו</h2>
+    <p class="mut need-tt">יוצג אחרי שייטענו מערכות השעות. אז יופיעו גם הצעות למחליפים פנויים בראש הדף.</p>
+    <div class="has-tt" hidden><p class="mut">בתקופה שנבחרה בסיכום. שיעור עם מחליף, או כזה שפוצל או אוחד, נספר כשיעור שהתקיים.</p>
+    <div class="two"><div><h3>לפי כיתה</h3><div class="rows" data-draw="held" data-k="cls"></div></div><div><h3>לפי מקצוע</h3><div class="rows" data-draw="held" data-k="subject"></div></div></div></div></div>
+
   <div class="card" id="trends"><h2>מגמות לאורך זמן</h2>
     <p class="mut early">כאן יוצגו ממוצע ההיעדרויות לכל יום בשבוע והשינוי משבוע לשבוע, אחרי שייאספו שלושה שבועות. שבוע אחד עוד לא מעיד על מגמה.</p>
     <div class="two late" hidden>
@@ -110,6 +128,10 @@
 
   <div class="card" id="teachers" data-embeddable><h2>כל המורים</h2><p class="mut">כמה נתנו וכמה קיבלו בתקופה</p>
     <div class="scroll"><table data-source="teachers" data-row-key="name"><thead><tr><th data-field="name">מורה</th><th data-field="covers">מילויי מקום</th><th data-field="absentDays">ימי היעדרות</th><th data-field="replaced">שיעורים שהוחלפו</th></tr></thead><tbody data-draw="teachers"></tbody></table></div></div>
+
+  <div class="card" id="report"><div class="who"><h2>דוח חודשי להדפסה</h2><select class="dash-select" data-draw="rep-month" aria-label="בחירת חודש"></select></div>
+    <p class="mut">היעדרויות, מילויי מקום, ביטולים וכיתות שנפגעו. מתאים לישיבות הנהלה.</p>
+    <div class="acts"><button class="btn" id="print" type="button">הדפסה או שמירה כקובץ</button></div><div class="sheet" data-draw="sheet"></div></div>
 </main>
 </div>
 <script src="core.js"></script><script src="page.js"></script><script src="login.js"></script>
