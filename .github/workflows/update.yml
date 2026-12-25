@@ -1,0 +1,58 @@
+name: Update school dashboard
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reset:
+        description: "Start over with an empty history (type yes, only after changing the password)"
+        default: "no"
+  schedule:
+    # UTC. Both summer and winter time are covered; the script reads only when a reading is due.
+    - cron: "3,33 5,6,11,12,17,18 * * 0-4"
+    - cron: "3,33 18,19 * * 6"
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency: update-dashboard
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet beautifulsoup4 cryptography tzdata
+      - id: read
+        run: python scripts/update.py
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          GANTT_URL: ${{ secrets.GANTT_URL }}
+          TIMETABLE: ${{ secrets.TIMETABLE }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && 'yes' || 'no' }}
+          RESET_DATA: ${{ github.event.inputs.reset || 'no' }}
+      - id: save
+        run: |
+          git config user.name "dashboard"
+          git config user.email "dashboard@users.noreply.github.com"
+          git add docs/data.enc.json
+          if ! git diff --cached --quiet; then
+            git commit -qm "Update data"
+            git push -q
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deploy
+        if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+        uses: actions/deploy-pages@v4
+      - if: steps.read.outputs.failed == 'yes'
+        run: exit 1
