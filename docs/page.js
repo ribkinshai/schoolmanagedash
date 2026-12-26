@@ -43,6 +43,9 @@ const notice=()=>{const out=[],ds=past(),put=(n,text,sub,go)=>out.push({n,text,s
   count(cuts.map(l=>S.tt.find(x=>x.t===l.absent&&x.d===l.d&&x.h===l.hour)?.s).filter(Boolean)).filter(x=>x[1]>=3).slice(0,1).forEach(([c,n])=>put(n,`שיעורים בוטלו: ${c}`,when,follow));
   return out.length?h('section','card notice',h('h2',0,'שים לב'),h('div',0,out.slice(0,3).map(x=>btn('note',x.go,h('b',typeof x.n==='number'?'':'new',x.n),h('span',0,x.text,x.sub?h('small',0,x.sub):null),h('i',0,'‹'))))):null};
 
+const needLink=()=>{if(!window.ganttAdmin?.())return null;const t=today(),w=wd(t),need=w>4?nextSchool(t):t,have=S.link?.ok&&S.link.to>=need||S.days.some(d=>d.date>=need);
+  return have?null:h('section','card ask',h('b',0,w>4?'עוד לא נטען גאנט לשבוע הבא':'אין גאנט לשבוע הזה'),btn('btn',()=>ganttOpen(),'טעינת קישור'))};
+
 /* ---- home ---- */
 const nowLine=()=>{const t=clock(),w=wd(today());if(w>4)return'היום אין לימודים';
   const at=BELLS.find(b=>t>=b[1]&&t<b[2]),next=BELLS.find(b=>b[1]>t);
@@ -52,7 +55,7 @@ const home=()=>{
   const date=S.days.some(d=>d.date===ui.day)?ui.day:autoDay(),d=S.days.find(x=>x.date===date);
   if(!d)return[h('section','hero none',h('h1',0,'אין עדיין נתונים'))];
   const w=weekOf(date),isT=date===today(),gone=people(d,'absent'),miss=missing(d),open=miss.filter(l=>l.kind==='open').length,cut=miss.filter(l=>l.kind==='cancel').length,nod=miss.filter(l=>l.kind==='nodetail').length,done=real(d).filter(ok).length;
-  const alarm=open||cut,title=open?many(open+cut,'שיעור אחד בלי מחליף','שיעורים בלי מחליף'):cut?many(cut,'שיעור אחד בוטל','שיעורים בוטלו'):nod?'חסר פירוט לשיעורים':done?'כל השיעורים מכוסים':'הכול כרגיל';
+  const alarm=open||cut,title=open?many(open+cut,'שיעור אחד בלי מחליף','שיעורים בלי מחליף'):cut?many(cut,'שיעור אחד בוטל','שיעורים בוטלו'):nod?'חסר פירוט לשיעורים':done?'כל השיעורים מכוסים':gone.length?'הכול כרגיל':'אין מורים חסרים';
   const weeks=[...new Set(S.days.map(x=>weekOf(x.date)))],wi=weeks.indexOf(w),go=(k)=>{const xs=S.days.filter(x=>weekOf(x.date)===weeks[k]);set({day:(k<wi?xs[xs.length-1]:xs[0]).date,cell:null})};
   const arrow=(k,label,ch)=>{const b=btn('arrow',()=>go(k),ch);b.setAttribute('aria-label',label);b.disabled=k<0||k>=weeks.length;return b};
   const blank=!ui.day&&wd(today())<5&&date<today();
@@ -62,8 +65,8 @@ const home=()=>{
     h('div','stats',stat(gone.length,'מורים חסרים'),stat(done,'שיעורים כוסו'),stat(open+cut,open?'בלי מחליף':'בוטלו')));
   const who=h('section','card',h('h2',0,isT?'מי חסר היום:':date===add(today(),1)?'מי חסר מחר:':'מי חסר:'),gone.length?h('div','names',gone.map(n=>btn('name',()=>set({tab:'staff',who:n,q:''}),n))):h('p','fine','כולם נוכחים'));
   const gap=h('section','card',h('h2',0,'שיעורים בלי מחליף'),miss.length?h('ul','gaps',miss.map(l=>h('li',l.kind,h('b','hr',l.hour===99?'?':l.hour),h('div',0,h('b',0,l.cls?cls(l.cls):l.absent),h('span',0,l.kind==='nodetail'?'אין פירוט שיעורים בגאנט':`במקום ${l.absent}`)),h('em',0,l.kind==='cancel'?'בוטל':l.kind==='open'?'אין מחליף':'לבדיקה')))):h('p','fine','אין. הכול מכוסה'));
-  if(blank)return[strip,h('section','hero none',h('div','when',h('span',0,`היום, ${dayName(today())} ${short(today())}`),h('span','now',nowLine())),h('h1',0,'אין נתונים להיום'),h('p',0,S.sync?.status==='failed'&&S.sync.note?S.sync.note:'הגאנט של היום עוד לא נקלט')),notice()];
-  return[strip,hero,date===autoDay()?notice():null,h('div','two',who,gap),week(w,date),plan(d)]};
+  if(blank)return[needLink(),strip,h('section','hero none',h('div','when',h('span',0,`היום, ${dayName(today())} ${short(today())}`),h('span','now',nowLine())),h('h1',0,'אין נתונים להיום'),h('p',0,S.sync?.status==='failed'&&S.sync.note?S.sync.note:'הגאנט של היום עוד לא נקלט')),notice()];
+  return[needLink(),strip,hero,date===autoDay()?notice():null,h('div','two',who,gap),week(w,date),plan(d)]};
 
 const week=(w,date)=>{
   const ds=[0,1,2,3,4].map(i=>S.days.find(x=>x.date===add(w,i))),top=Math.max(7,...ds.flatMap(d=>d?d.lessons.map(l=>l.hour):[]));
@@ -127,5 +130,5 @@ const render=()=>{if(!S)return;document.querySelectorAll('[data-tab]').forEach(b
   $('#main').replaceChildren(...{home,follow,staff,report}[ui.tab]().filter(Boolean));drawn=today()+clock();if(ui.jump){ui.jump=0;$('.person.on')?.scrollIntoView({block:'center'})}};
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{set({tab:b.dataset.tab,who:''});scrollTo(0,0)});
 setInterval(()=>{if(!S||document.hidden||drawn===today()+clock())return;if(!drawn.startsWith(today()))render();else{document.querySelectorAll('.now').forEach(e=>e.textContent=nowLine());drawn=today()+clock()}},15000);
-window.dash={load:(x)=>{S={days:[...x.days].sort((a,b)=>a.date<b.date?-1:1),sync:x.sync,tt:x.timetable||[],news:x.news};if(!(ui.tab==='staff'&&document.activeElement?.matches('.search')))render()},clear:()=>{S=null;ui=fresh();$('#main').replaceChildren();$('#sync').textContent=''}};
+window.dash={redraw:()=>render(),link:()=>S?.link,load:(x)=>{S={days:[...x.days].sort((a,b)=>a.date<b.date?-1:1),sync:x.sync,tt:x.timetable||[],news:x.news,link:x.link};if(!(ui.tab==='staff'&&document.activeElement?.matches('.search')))render()},clear:()=>{S=null;ui=fresh();$('#main').replaceChildren();$('#sync').textContent=''}};
 })();
