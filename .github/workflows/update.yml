@@ -26,6 +26,8 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -45,6 +47,7 @@ jobs:
           git add docs/data.enc.json
           if ! git diff --cached --quiet; then
             git commit -qm "Update data"
+            git pull -q --rebase
             git push -q
             echo "changed=yes" >> "$GITHUB_OUTPUT"
           fi
