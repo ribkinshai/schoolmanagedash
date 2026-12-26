@@ -15,7 +15,7 @@ OUT = Path(__file__).resolve().parent.parent / "docs" / "data.enc.json"
 ASK = Path(__file__).resolve().parent.parent / "link.enc.json"
 ITER = 600_000
 WEEKDAY = {"א": 6, "ב": 0, "ג": 1, "ד": 2, "ה": 3, "ו": 4}
-SUBJECTS = {"תיאטרון", "תאטרון", "של\"ח", "שלח", "כישורי", "חיים", "גרמנית", "צרפתית", "רוסית", "אנגלית", "מתמטיקה", "חינוך", "פיננסי", "לשון", "היסטוריה", "אזרחות", "ספרות", "מדעים",
+SUBJECTS = {"מנהיגות", "תיאטרון", "תאטרון", "של\"ח", "שלח", "כישורי", "חיים", "גרמנית", "צרפתית", "רוסית", "אנגלית", "מתמטיקה", "חינוך", "פיננסי", "לשון", "היסטוריה", "אזרחות", "ספרות", "מדעים",
             "תנך", 'תנ"ך', "גאוגרפיה", "גיאוגרפיה", "ערבית", "עברית", "ספורט", 'חנ"ג', "אמנות", "מוזיקה",
             "תאטרון", "תיאטרון", "מחול", "פיזיקה", "כימיה", "ביולוגיה", "מחשבים"}
 b64, unb64 = lambda b: base64.b64encode(b).decode(), base64.b64decode
@@ -90,6 +90,7 @@ def read_table(html, today):
     raise ReadError("טבלת הגאנט לא נמצאה")
 
 
+READER = 2  # raise it when lines are read differently: the stored weeks are then read again
 BELLS = [(1, 500, 545), (2, 545, 590), (3, 610, 655), (4, 655, 700), (5, 715, 760), (6, 760, 805), (7, 810, 850), (8, 850, 890), (9, 895, 935)]
 GRADE = "[זחטי]"
 FILLER = {"כיתה", "כיתות", "שכבת", "שכבה", "קבוצת", "קבוצות", "קבוצה", "הקבצת", "הקבצה", "הקבצות", "שתי", "דיבייט", "מגמת", "מגמה", "של", "עם"}
@@ -128,6 +129,12 @@ def parse_line(line):
         group = bool(c)
         c = c or re.search(rf"(?:שכבת|כיתות|כיתה)\s+({GRADE})'?(?!\w)", rest) or re.search(rf"(?<!\w)({GRADE})'?(?!\w)", rest)
         cls = (c[1] + " הקבצה" if group else c[1]) if c else ""
+    # A lesson of a whole grade: the schedule names only the subject or track, not the classes.
+    subject = ""
+    if not re.search(r"\d", cls):
+        track = re.search(r"(?:מגמת|מגמה)\s+([^\s-]+)", rest)
+        words = [w for w in re.sub(r"[-:.,;]", " ", rest).split() if w in SUBJECTS and w != "בחירה"]
+        subject = f"מגמת {track[1]}" if track else " ".join(dict.fromkeys(words)) or ("דיבייט" if "דיבייט" in rest else "")
     also = []
     if re.search(r"בוטל|מתבטל|ביטול|הביתה|משתחרר|משוחרר", rest):
         kind, sub = "cancel", ""
@@ -144,7 +151,7 @@ def parse_line(line):
             names = [x for x in [person(rest[: c.start()])] if x]
         sub, also = (names[0], names[1:]) if names else ("", [])
         kind = "sub" if sub else "open"
-    return [{"cls": cls, "hour": h, "kind": kind, "sub": sub, **({"also": also} if also else {})} for h in hours if 0 <= h <= 14]
+    return [{"cls": cls, "hour": h, "kind": kind, "sub": sub, **({"also": also} if also else {}), **({"subj": subject} if subject else {})} for h in hours if 0 <= h <= 14]
 
 
 def parse_day(rows, known, lost=None):
@@ -432,6 +439,7 @@ def take_new_links(state, ask, now):
     tables.sort(key=lambda x: x[0])
     for start, doc, table in tables:
         end = max(table)
+        state.setdefault("docs", {})[start.isoformat()] = doc
         if end < today:
             _, notes = merge(state, table, now, lost)
             items.append({"ok": True, "past": True, "from": start.isoformat(), "to": end.isoformat()})
@@ -441,6 +449,26 @@ def take_new_links(state, ask, now):
             items.append({"ok": True, "from": start.isoformat(), "to": end.isoformat()})
     state["link"] = {"ref": ask["ref"], "items": items, "lost": lost[:60]}
     print(f"Links: {sum(x['ok'] for x in items)} read, {sum(not x['ok'] for x in items)} refused. Lines not understood: {len(lost)}.")
+
+
+def read_again(state, ask, now):
+    """After a change in how lines are read: every week already loaded is read once more from its own document."""
+    ids = [*state.get("docs", {}).values(), *map(doc_id, (ask or {}).get("urls", [])), *state.get("links", [])[1:]]
+    good, bad = [], 0
+    for doc in dict.fromkeys(x for x in ids if x):
+        try:
+            table = fetch(doc, now.date())
+            good.append((min(table), doc, table))
+        except ReadError:
+            bad += 1
+    for start, doc, table in sorted(good, key=lambda x: x[0]):
+        merge(state, table, now)
+        state.setdefault("docs", {})[start.isoformat()] = doc
+    state["tries"] = state.get("tries", 0) + 1
+    if not bad or state["tries"] >= 3:
+        state["reader"] = READER
+        state.pop("tries")
+    print(f"Weeks read again: {len(good)}. Not opened: {bad}.")
 
 
 def main():
@@ -463,12 +491,15 @@ def main():
     if not state.get("links") and not fresh:
         sys.exit("GANTT_URL is missing or is not a Google document link.")
     ok = state["sync"].get("okAt")
-    if os.environ.get("FORCE") != "yes" and not relock and not fresh and ok and datetime.fromisoformat(ok) >= slot_start(now):
+    if os.environ.get("FORCE") != "yes" and not relock and not fresh and state.get("reader") == READER and ok and datetime.fromisoformat(ok) >= slot_start(now):
         print("Nothing due.")
         return
     if fresh:
         state.setdefault("links", [])
         take_new_links(state, ask, now)
+    before = json.loads(json.dumps(state["days"]))
+    if state.get("reader") != READER:
+        read_again(state, ask, now)
     stamp, failed = now.isoformat(timespec="seconds"), False
     try:
         if not state["links"]:
@@ -481,7 +512,7 @@ def main():
                 table = {**fetch(state["links"][1], today), **table}
             except ReadError:
                 pass
-        before = json.loads(json.dumps(state["days"]))
+        state.setdefault("docs", {})[min(table).isoformat()] = state["links"][0]
         changed, notes = merge(state, table, now)
         state["news"] = {"since": ok, "at": stamp, "items": news(before, state["days"], today)}
         state["sync"] = {"okAt": stamp, "triedAt": stamp, "status": "ok", "note": "; ".join(notes)}
