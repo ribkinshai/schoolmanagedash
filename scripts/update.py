@@ -15,7 +15,7 @@ OUT = Path(__file__).resolve().parent.parent / "docs" / "data.enc.json"
 ASK = Path(__file__).resolve().parent.parent / "link.enc.json"
 ITER = 600_000
 WEEKDAY = {"א": 6, "ב": 0, "ג": 1, "ד": 2, "ה": 3, "ו": 4}
-SUBJECTS = {"אנגלית", "מתמטיקה", "חינוך", "פיננסי", "לשון", "היסטוריה", "אזרחות", "ספרות", "מדעים",
+SUBJECTS = {"תיאטרון", "תאטרון", "של\"ח", "שלח", "כישורי", "חיים", "גרמנית", "צרפתית", "רוסית", "אנגלית", "מתמטיקה", "חינוך", "פיננסי", "לשון", "היסטוריה", "אזרחות", "ספרות", "מדעים",
             "תנך", 'תנ"ך', "גאוגרפיה", "גיאוגרפיה", "ערבית", "עברית", "ספורט", 'חנ"ג', "אמנות", "מוזיקה",
             "תאטרון", "תיאטרון", "מחול", "פיזיקה", "כימיה", "ביולוגיה", "מחשבים"}
 b64, unb64 = lambda b: base64.b64encode(b).decode(), base64.b64decode
@@ -38,15 +38,25 @@ def has_word(text, name):
 def read_table(html, today):
     """-> {date: {row title: [lines]}}"""
     for table in BeautifulSoup(html, "html.parser").find_all("table"):
-        grid = []
+        grid, held = [], {}
         for tr in table.find_all("tr"):
             row = []
+
+            def fill():
+                while held.get(len(row), 0):
+                    held[len(row)] -= 1
+                    row.append([])
+
+            fill()
             for td in tr.find_all(["td", "th"], recursive=False):
                 for br in td.find_all("br"):
                     br.replace_with("\n")
                 ps = td.find_all(["p", "li"]) or [td]
                 lines = [clean(x) for p in ps for x in p.get_text().split("\n")]
-                row += [[x for x in lines if x]] * int(td.get("colspan") or 1)
+                for _ in range(int(td.get("colspan") or 1)):
+                    held[len(row)] = int(td.get("rowspan") or 1) - 1
+                    row.append([x for x in lines if x])
+                fill()
             grid.append(row)
         if not grid:
             continue
@@ -80,44 +90,72 @@ def read_table(html, today):
     raise ReadError("טבלת הגאנט לא נמצאה")
 
 
+BELLS = [(1, 500, 545), (2, 545, 590), (3, 610, 655), (4, 655, 700), (5, 715, 760), (6, 760, 805), (7, 810, 850), (8, 850, 890), (9, 895, 935)]
+GRADE = "[זחטי]"
+FILLER = {"כיתה", "כיתות", "שכבת", "שכבה", "קבוצת", "קבוצות", "קבוצה", "הקבצת", "הקבצה", "הקבצות", "שתי", "דיבייט", "מגמת", "מגמה", "של", "עם"}
+
+
+def person(text):
+    words = [w for w in re.sub(r"[-:.,;]", " ", text).split() if w not in SUBJECTS and w not in FILLER and not re.search(r"\d", w)]
+    return " ".join(words)
+
+
 def parse_line(line):
-    m = re.search(r"שע\S*\s*(\d+(?:\s*\+\s*\d+|-\d+)*)", line)
-    if not m:
-        return None
-    spec = re.sub(r"\s", "", m[1])
-    hours = []
-    for part in spec.split("+"):
-        ends = [int(x) for x in part.split("-")]
-        hours += range(ends[0], ends[-1] + 1)
-    rest = line[: m.start()] + " " + line[m.end():]
-    cls, group = "", None
-    c = re.search(r"(?<![\w])([זחטי])'?\s?(\d{1,2})(?!\d)", rest)
+    line = re.sub(r"\([^)]*\)?", " ", line)
+    line = re.sub(r"(?<!\w)ב(?:כיתה|חדר)(?!\w).*$", " ", line)  # where the class sits, not which class
+    clock = re.search(r"(\d{1,2}):(\d{2})(?:\s*-\s*(\d{1,2}):(\d{2}))?", line)
+    if clock:
+        a = int(clock[1]) * 60 + int(clock[2])
+        b = int(clock[3]) * 60 + int(clock[4]) if clock[3] else a + 10
+        hours = [min(BELLS, key=lambda x: abs((x[1] + x[2]) / 2 - (a + b) / 2))[0]]
+        rest = re.sub(r"שע\S*\s*$", "", line[: clock.start()]) + " " + line[clock.end():]
+    else:
+        m = re.search(r"שע\S*\s*(\d+(?:\s*\+\s*\d+|\s?-\s?\d+(?!\d*'))*)", line)
+        if not m:
+            return None
+        hours = []
+        for part in re.sub(r"\s", "", m[1]).split("+"):
+            ends = [int(x) for x in part.split("-")]
+            hours += range(min(ends), max(ends) + 1)
+        rest = line[: m.start()] + " " + line[m.end():]
+    c = re.search(rf"(?<!\w)({GRADE})'?\s?(\d{{1,2}})((?:\s*\+\s*{GRADE}?'?\s?\d{{1,2}})*)(?!\d)", rest)
     if c:
         cls = c[1] + c[2]
+        for g, n in re.findall(rf"\+\s*({GRADE}?)'?\s?(\d{{1,2}})", c[3]):
+            cls += "+" + (g if g != c[1] else "") + n
     else:
-        c = re.search(r"הקבצ\S*\s+([זחטי])(?!\w)", rest)
+        c = re.search(rf"הקבצ\S*\s+({GRADE})'?(?!\w)", rest)
         group = bool(c)
-        c = c or re.search(r"(?:שכבת|כיתות|כיתה)\s+([זחטי])'?(?!\w)", rest) or re.search(r"(?<!\w)([זחטי])'?(?!\w)", rest)
+        c = c or re.search(rf"(?:שכבת|כיתות|כיתה)\s+({GRADE})'?(?!\w)", rest) or re.search(rf"(?<!\w)({GRADE})'?(?!\w)", rest)
         cls = (c[1] + " הקבצה" if group else c[1]) if c else ""
-    if re.search(r"בוטל|מתבטל|ביטול|הביתה", rest):
+    also = []
+    if re.search(r"בוטל|מתבטל|ביטול|הביתה|משתחרר|משוחרר", rest):
         kind, sub = "cancel", ""
-    elif re.search(r"פצל|מתאחד|איחוד|מאוחד|מצטרפ", rest):
+    elif re.search(r"פצל|מתאחד|איחוד|מאוחד|מצטרפ|מתפזר", rest):
         kind, sub = "split", ""
+    elif re.search(r"משימה|מטלה|מקוון|מתוקשב|א-?סינכרוני|עבודה עצמית", rest):
+        kind, sub = "cancel", ""
     else:
         tail = rest[c.end():] if c else rest
-        words = [w for w in re.sub(r"[-:.,()]", " ", tail).split() if w not in SUBJECTS]
-        sub = " ".join(words)
+        parts = [x for x in tail.split("-") if person(x)]
+        names = [person(x) for x in re.split(r"\+|/|,", parts[-1] if parts else "")]
+        names = [x for x in names if x]
+        if not names and c:  # the name comes before the class
+            names = [x for x in [person(rest[: c.start()])] if x]
+        sub, also = (names[0], names[1:]) if names else ("", [])
         kind = "sub" if sub else "open"
-    return [{"cls": cls, "hour": h, "kind": kind, "sub": sub} for h in hours if 0 <= h <= 14]
+    return [{"cls": cls, "hour": h, "kind": kind, "sub": sub, **({"also": also} if also else {})} for h in hours if 0 <= h <= 14]
 
 
-def parse_day(rows, known):
+def parse_day(rows, known, lost=None):
     pick = lambda word: [x for t, ls in rows.items() if word in t for x in ls]
     blocks, unread = [], 0
     for line in pick("מילוי"):
-        m = re.match(r"החלפ\S*\s+([^:(]+?)\s*(?:\([^)]*\))?\s*:\s*(.*)$", line)
+        if re.match(r"(?:החלפות|שיבוצים).*(?:שיבוצ|שעות|פעילות)", line):
+            break  # a general plan for an activity, not replacements
+        m = re.match(r"החלפ\S*\s+([^:(]+?)\s*(?:\([^)]*\))?\s*:\s*(.*)$", line) or re.match(r"החלפ\S*\s+([^:(\d]+?)()$", line)
         if m:
-            blocks.append([m[1].strip(" -"), []])
+            blocks.append([re.split(r"\s+(?:מיפוי|כיתה|שכבת|שעה|שעות|מבחן)(?!\w)", m[1])[0].strip(" -."), []])
             line = m[2]
             if not line or line.startswith("("):
                 continue
@@ -125,8 +163,12 @@ def parse_day(rows, known):
             continue
         blocks[-1][1].append(line)
     names = set(known) | {b[0] for b in blocks}
+    heard = lambda n: n in names or any(x.startswith(n + " ") for x in names)
 
     def full(name, text=""):
+        name = name.strip(" .")
+        if name.startswith("ל") and len(name) > 3 and name not in known and heard(name[1:]):
+            name = name[1:]
         m = re.fullmatch(r"(.+) (\S)'?", name)
         if m:
             hits = {n for n in names if n.startswith(m[1] + " " + m[2]) and len(n) > len(name)}
@@ -136,25 +178,35 @@ def parse_day(rows, known):
             hits = [n for n in known if n.startswith(name + " (") and n[len(name) + 2:-1] in text]
             if len(hits) == 1:
                 return hits[0]
-            subject = next((s for s in SUBJECTS if s in text.split()), "")
-            if subject and " " not in name and any(n.startswith(name + " ") for n in names):
+            subject = next((s for s in SUBJECTS if s in re.sub(r"[-]", " ", text).split()), "")
+            if subject and " " not in name and len({n for n in names if n.startswith(name + " ")}) > 1:
                 return f"{name} ({subject})"
         return name
 
     lessons, order = [], []
     for name, lines in blocks:
         who = full(name, " ".join(lines))
-        order.append(who)
+        if who not in order:
+            order.append(who)
         for line in lines:
             got = parse_line(line)
             if got is None:
-                unread += bool(re.search(r"\d", line))
+                if re.search(r"\d", re.sub(r"\([^)]*\)?", "", line)):
+                    unread += 1
+                    if lost is not None:
+                        lost.append(line)
                 continue
-            lessons += [{"absent": who, **x, "sub": full(x["sub"]) if x["sub"] else ""} for x in got]
+            for x in got:
+                x = {"absent": who, **x, "sub": full(x["sub"]) if x["sub"] else ""}
+                if x.get("also"):
+                    x["also"] = [full(n) for n in x["also"]]
+                lessons.append(x)
     for a in lessons:
         if a["kind"] == "sub" and any(b["absent"] == a["sub"] and b["sub"] == a["absent"] and b["cls"] == a["cls"]
                                       for b in lessons):
             a["swap"] = True
+        if a["kind"] == "sub" and a["sub"] == a["absent"]:
+            a["swap"] = True  # the teacher only moved the lesson
     for a in lessons:
         if a.pop("swap", None):
             a["kind"] = "swap"
@@ -163,7 +215,7 @@ def parse_day(rows, known):
     people = {}
     for who in order:
         mine = [x for x in lessons if x["absent"] == who]
-        if not re.search(r"[א-ת]", who):
+        if not re.search(r"[א-ת]", who) or who in SUBJECTS:
             kind = "program"
         elif mine and all(x["kind"] == "swap" for x in mine):
             kind = "swap"
@@ -184,6 +236,45 @@ def parse_day(rows, known):
     return {"people": [{"name": n, "type": t} for n, t in people.items()], "lessons": lessons}, unread
 
 
+def every_name(days):
+    return {p["name"] for d in days for p in d["people"]} | {n for d in days for l in d["lessons"] for n in [l["sub"], *l.get("also", [])] if n}
+
+
+def tidy_names(days):
+    """One spelling for each person: A first name and a full name are the same unless two people share the first name."""
+    names, first, fix = every_name(days), {}, {}
+    for n in names:
+        a, _, b = n.partition(" ")
+        if b and not b.startswith("("):
+            first.setdefault(a, set()).add(b)
+    for a, last in first.items():
+        one = max(last, key=len)
+        if all(one.startswith(x) for x in last):
+            keep = a if a in names else f"{a} {one}"
+            fix.update({f"{a} {x}": keep for x in last})
+        else:
+            for x in last:
+                longer = [y for y in last if y != x and y.startswith(x)]
+                if len(x) <= 2 and len(longer) == 1:
+                    fix[f"{a} {x}"] = f"{a} {longer[0]}"
+    helped = {n for d in days for l in d["lessons"] for n in [l["sub"], *l.get("also", [])]}
+    for n in names:  # written with "to" before the name
+        if n.startswith("ל") and len(n) > 3 and n not in helped and n[1:] in names:
+            fix[n] = fix.get(n[1:], n[1:])
+    ok = lambda n: fix.get(n, n)
+    for d in days:
+        seen = {}
+        for p in d["people"]:
+            n = ok(p["name"])
+            if n not in seen or p["type"] == "absent":
+                seen[n] = p["type"]
+        d["people"] = [{"name": n, "type": t} for n, t in seen.items()]
+        for l in d["lessons"]:
+            l["absent"], l["sub"] = ok(l["absent"]), ok(l["sub"])
+            if l.get("also"):
+                l["also"] = [ok(n) for n in l["also"]]
+
+
 def next_school_day(d):
     d += timedelta(days=1)
     while d.weekday() in (4, 5):
@@ -191,20 +282,20 @@ def next_school_day(d):
     return d
 
 
-def merge(state, table, now):
+def merge(state, table, now, lost=None):
     today, days = now.date(), {d["date"]: d for d in state["days"]}
-    known = {p["name"] for d in days.values() for p in d["people"]} | {l["sub"] for d in days.values() for l in d["lessons"] if l["sub"]}
+    known = every_name(days.values())
     changed, notes = 0, []
     for d in sorted(table):
         if d > today and not ((now.hour >= 19 or today.weekday() in (4, 5)) and d == next_school_day(today)):
             continue
-        day, unread = parse_day(table[d], known)
+        day, unread = parse_day(table[d], known, lost)
         key = d.isoformat()
         if unread:
             notes.append(f"{unread} שורות לא פוענחו ב־{d.day}.{d.month}")
         if not day["lessons"] and not day["people"]:
-            closed = re.search(r"חופש|אין לימודים|(?<!\w)חג(?!\w)", " ".join(x for t, ls in table[d].items() if "הודעות" in t for x in ls))
-            if d > today or closed or unread:
+            closed = re.search(r"חופש|שבתון|אין לימודים|(?<!\w)חג(?!\w)", " ".join(x for t, ls in table[d].items() if "הודעות" in t for x in ls))
+            if d > today or closed or unread or d.weekday() in (4, 5):
                 continue  # not published yet, or no school; otherwise a day with nobody missing
         old = days.get(key)
         if old and d <= today and len(day["lessons"]) * 2 < len(old["lessons"]):
@@ -213,8 +304,9 @@ def merge(state, table, now):
         new = {"date": key, **day}
         if new != old:
             days[key], changed = new, changed + 1
-        known |= {p["name"] for p in day["people"]} | {l["sub"] for l in day["lessons"] if l["sub"]}
+        known |= every_name([new])
     state["days"] = [days[k] for k in sorted(days)]
+    tidy_names(state["days"])
     return changed, notes
 
 
@@ -325,21 +417,30 @@ def asked(password):
         return None
 
 
-def take_new_link(state, ask, today):
-    """Adopt a link sent from the site only if it opens and is not a past week."""
-    try:
-        doc = doc_id(ask.get("url"))
-        if not doc:
-            raise ReadError("זה לא קישור למסמך של גוגל")
-        table = fetch(doc, today)
-        if max(table) < today:
-            raise ReadError("הקישור מוביל לשבוע שכבר עבר")
-        state["links"] = [doc] + [x for x in state["links"] if x != doc][:1]
-        state["link"] = {"ref": ask["ref"], "ok": True, "from": min(table).isoformat(), "to": max(table).isoformat()}
-        print("New link: accepted.")
-    except ReadError as e:
-        state["link"] = {"ref": ask["ref"], "ok": False, "note": str(e)}
-        print("New link: refused.")
+def take_new_links(state, ask, now):
+    """Links sent from the site. A past week is added to the history; the current or a coming week is read from now on."""
+    today, items, lost, tables = now.date(), [], [], []
+    for url in dict.fromkeys(ask.get("urls") or [ask.get("url")]):
+        doc = doc_id(url)
+        try:
+            if not doc:
+                raise ReadError("זה לא קישור למסמך של גוגל")
+            table = fetch(doc, today)
+            tables.append((min(table), doc, table))
+        except ReadError as e:
+            items.append({"ok": False, "note": str(e), "end": (doc or "")[-6:]})
+    tables.sort(key=lambda x: x[0])
+    for start, doc, table in tables:
+        end = max(table)
+        if end < today:
+            _, notes = merge(state, table, now, lost)
+            items.append({"ok": True, "past": True, "from": start.isoformat(), "to": end.isoformat()})
+        else:
+            state["links"] = [doc] + [x for x in state["links"] if x != doc][:1]
+            state["week"] = end.isoformat()
+            items.append({"ok": True, "from": start.isoformat(), "to": end.isoformat()})
+    state["link"] = {"ref": ask["ref"], "items": items, "lost": lost[:60]}
+    print(f"Links: {sum(x['ok'] for x in items)} read, {sum(not x['ok'] for x in items)} refused. Lines not understood: {len(lost)}.")
 
 
 def main():
@@ -367,12 +468,13 @@ def main():
         return
     if fresh:
         state.setdefault("links", [])
-        take_new_link(state, ask, today)
+        take_new_links(state, ask, now)
     stamp, failed = now.isoformat(timespec="seconds"), False
     try:
         if not state["links"]:
             raise ReadError("עוד לא נטען קישור לגאנט")
         table = fetch(state["links"][0], today)
+        state["week"] = max(table).isoformat()
         # A new week can be loaded before the current one ends: today then still comes from the previous document.
         if today.weekday() not in (4, 5) and today not in table and len(state["links"]) > 1:
             try:
