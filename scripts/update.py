@@ -195,7 +195,7 @@ def merge(state, table, now):
     known = {p["name"] for d in days.values() for p in d["people"]} | {l["sub"] for d in days.values() for l in d["lessons"] if l["sub"]}
     changed, notes = 0, []
     for d in sorted(table):
-        if d > today and not (now.hour >= 19 and d == next_school_day(today)):
+        if d > today and not ((now.hour >= 19 or today.weekday() in (4, 5)) and d == next_school_day(today)):
             continue
         day, unread = parse_day(table[d], known)
         key = d.isoformat()
@@ -284,10 +284,10 @@ def read_timetable(text):
 
 
 def slot_start(now):
-    """The latest planned reading time that has passed (Sun-Thu 8, 14, 20; Sat 21)."""
+    """The latest planned reading time that has passed (Sun-Thu 8, 14, 20; Fri 14; Sat 21)."""
     for back in range(8):
         d = now.date() - timedelta(days=back)
-        hours = [21] if d.weekday() == 5 else [] if d.weekday() == 4 else [20, 14, 8]
+        hours = [21] if d.weekday() == 5 else [14] if d.weekday() == 4 else [20, 14, 8]
         for h in hours:
             t = datetime(d.year, d.month, d.day, h, tzinfo=TZ)
             if t <= now:
@@ -318,14 +318,17 @@ def main():
         with urllib.request.urlopen(req, timeout=60) as r:
             html = r.read().decode("utf-8", "replace")
         before = json.loads(json.dumps(state["days"]))
-        changed, notes = merge(state, read_table(html, now.date()), now)
+        table = read_table(html, now.date())
+        changed, notes = merge(state, table, now)
         state["news"] = {"since": ok, "at": stamp, "items": news(before, state["days"], now.date())}
         state["sync"] = {"okAt": stamp, "triedAt": stamp, "status": "ok", "note": "; ".join(notes)}
+        if now.weekday() not in (4, 5) and max(table) < now.date():
+            raise ReadError("הגאנט שבקישור עדיין מציג שבוע קודם")
         print(f"Read ok. Days changed: {changed}. Notes: {len(notes)}. Days stored: {len(state['days'])}.")
     except Exception as e:
         failed = True
         note = str(e) if isinstance(e, ReadError) else "הגאנט לא נפתח"
-        state["sync"] = {**state["sync"], "triedAt": stamp, "status": "failed", "note": note}
+        state["sync"] = {**state["sync"], "okAt": ok, "triedAt": stamp, "status": "failed", "note": note}
         print("Read failed:", type(e).__name__)
     save(state, password, salt)
     if failed and os.environ.get("GITHUB_OUTPUT"):
