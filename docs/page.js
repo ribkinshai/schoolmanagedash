@@ -16,7 +16,7 @@ const people=(d,...t)=>d.people.filter(p=>t.includes(p.type)).map(p=>p.name);
 const real=(d)=>d.lessons.filter(l=>l.kind!=='swap'),bad=(l)=>l.kind==='cancel'||l.kind==='open',ok=(l)=>l.kind==='sub'||l.kind==='split';
 const past=()=>S.days.filter(d=>d.date<=today());
 const last=()=>(past().slice(-1)[0]||S.days[0])?.date;
-const autoDay=()=>{const n=S.days.find(d=>d.date>today());return+clock().slice(0,2)>=20&&n?n.date:last()};
+const autoDay=()=>{const n=S.days.find(d=>d.date>today());return(+clock().slice(0,2)>=20||wd(today())>4)&&n?n.date:last()};
 const what=(l)=>({sub:l.sub,swap:`${l.sub} (חילוף)`,cancel:'בוטל',split:'פוצל או אוחד',open:'אין מחליף'})[l.kind];
 const byHour=(a,b)=>a.hour-b.hour||GR.indexOf(a.cls[0])-GR.indexOf(b.cls[0])||a.cls.localeCompare(b.cls,'he');
 const set=(x)=>{$('#main').classList.toggle('still',!('tab' in x));Object.assign(ui,x);ui.jump=!!x.who;if('tab' in x)scrollTo(0,0);render()};
@@ -55,12 +55,14 @@ const home=()=>{
   const alarm=open||cut,title=open?many(open+cut,'שיעור אחד בלי מחליף','שיעורים בלי מחליף'):cut?many(cut,'שיעור אחד בוטל','שיעורים בוטלו'):nod?'חסר פירוט לשיעורים':done?'כל השיעורים מכוסים':'הכול כרגיל';
   const weeks=[...new Set(S.days.map(x=>weekOf(x.date)))],wi=weeks.indexOf(w),go=(k)=>{const xs=S.days.filter(x=>weekOf(x.date)===weeks[k]);set({day:(k<wi?xs[xs.length-1]:xs[0]).date,cell:null})};
   const arrow=(k,label,ch)=>{const b=btn('arrow',()=>go(k),ch);b.setAttribute('aria-label',label);b.disabled=k<0||k>=weeks.length;return b};
-  const strip=h('div','strip',arrow(wi-1,'השבוע הקודם','›'),[0,1,2,3,4].map(i=>{const x=add(w,i),b=btn(x===date?'on':'',()=>set({day:x,cell:null}),h('b',0,x===today()?'היום':DAY[i]+"'"),h('small',0,short(x)));b.disabled=!S.days.some(y=>y.date===x);if(x===date)b.setAttribute('aria-current','date');return b}),arrow(wi+1,'השבוע הבא','‹'));
+  const blank=!ui.day&&wd(today())<5&&date<today();
+  const strip=h('div','strip',arrow(wi-1,'השבוע הקודם','›'),[0,1,2,3,4].map(i=>{const x=add(w,i),b=btn(x===date&&!blank?'on':'',()=>set({day:x,cell:null}),h('b',0,x===today()?'היום':DAY[i]+"'"),h('small',0,short(x)));b.disabled=!S.days.some(y=>y.date===x);if(x===date&&!blank)b.setAttribute('aria-current','date');return b}),arrow(wi+1,'השבוע הבא','‹'));
   const stat=(n,t)=>h('div','stat',h('b',0,n),h('span',0,t));
   const hero=h('section','hero '+(alarm?'red':nod?'amber':'green'),h('div','when',h('span',0,`${isT?'היום, ':date===add(today(),1)?'מחר, ':''}${dayName(date)} ${short(date)}`),h('span','now',nowLine())),h('h1',0,title),
     h('div','stats',stat(gone.length,'מורים חסרים'),stat(done,'שיעורים כוסו'),stat(open+cut,open?'בלי מחליף':'בוטלו')));
   const who=h('section','card',h('h2',0,isT?'מי חסר היום:':date===add(today(),1)?'מי חסר מחר:':'מי חסר:'),gone.length?h('div','names',gone.map(n=>btn('name',()=>set({tab:'staff',who:n,q:''}),n))):h('p','fine','כולם נוכחים'));
   const gap=h('section','card',h('h2',0,'שיעורים בלי מחליף'),miss.length?h('ul','gaps',miss.map(l=>h('li',l.kind,h('b','hr',l.hour===99?'?':l.hour),h('div',0,h('b',0,l.cls?cls(l.cls):l.absent),h('span',0,l.kind==='nodetail'?'אין פירוט שיעורים בגאנט':`במקום ${l.absent}`)),h('em',0,l.kind==='cancel'?'בוטל':l.kind==='open'?'אין מחליף':'לבדיקה')))):h('p','fine','אין. הכול מכוסה'));
+  if(blank)return[strip,h('section','hero none',h('div','when',h('span',0,`היום, ${dayName(today())} ${short(today())}`),h('span','now',nowLine())),h('h1',0,'אין נתונים להיום'),h('p',0,S.sync?.status==='failed'&&S.sync.note?S.sync.note:'הגאנט של היום עוד לא נקלט')),notice()];
   return[strip,hero,date===autoDay()?notice():null,h('div','two',who,gap),week(w,date),plan(d)]};
 
 const week=(w,date)=>{
@@ -121,7 +123,7 @@ const report=()=>{const ms=[...new Set(past().map(d=>d.date.slice(0,7)))].revers
 /* ---- frame ---- */
 let drawn='';
 const render=()=>{if(!S)return;document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('on',b.dataset.tab===ui.tab);b.dataset.tab===ui.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')});
-  const y=S.sync||{},s=$('#sync');s.textContent=y.okAt?`עודכן ${new Date(y.okAt).toLocaleString('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})}`:'';s.className=y.status==='failed'?'bad':'';if(y.status==='failed')s.textContent='הקריאה האחרונה מהגאנט נכשלה. '+s.textContent;
+  const y=S.sync||{},s=$('#sync');s.textContent=y.okAt?`עודכן ${new Date(y.okAt).toLocaleString('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})}`:'';s.className=y.status==='failed'?'bad':'';if(y.status==='failed')s.textContent=`${y.note||'הקריאה האחרונה מהגאנט נכשלה'}. ${s.textContent}`;
   $('#main').replaceChildren(...{home,follow,staff,report}[ui.tab]().filter(Boolean));drawn=today()+clock();if(ui.jump){ui.jump=0;$('.person.on')?.scrollIntoView({block:'center'})}};
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{set({tab:b.dataset.tab,who:''});scrollTo(0,0)});
 setInterval(()=>{if(!S||document.hidden||drawn===today()+clock())return;if(!drawn.startsWith(today()))render();else{document.querySelectorAll('.now').forEach(e=>e.textContent=nowLine());drawn=today()+clock()}},15000);
