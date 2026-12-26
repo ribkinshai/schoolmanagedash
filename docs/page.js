@@ -117,9 +117,10 @@ const follow=()=>{const ds=inSpan(),ls=ds.flatMap(real),good=ls.filter(ok).lengt
   const pct=ls.length?Math.round(100*good/ls.length):100,ring=h('div','ring',h('b',0,pct+'%'));ring.style.setProperty('--p',pct);
   const chart=h('div','cols'+(groups.length>7?' tight':'')+(long&&groups.length>7?' weeks':''),groups.map((g,i)=>{const d=g[0];const b=h('i');b.style.height=Math.max(4,120*abs[i]/mx)+'px';return h('div',abs[i]===mx?'max':'',h('b',0,abs[i]),b,h('span',0,long?short(weekOf(d.date)):ds.length>7?D(d.date).getUTCDate():DAY[wd(d.date)]+"'"))}));
   const helped=top(count(ls.filter(l=>l.kind==='sub').flatMap(subs)),5);
+  const[classCard,noClass]=byClass(ds);
   return[h('div','when2',toggle(),period(ds)),h('div','kpis',h('section','card kpi',ring,h('span',0,`${good} מתוך ${ls.length} שיעורים שהמורה חסר/ה בהם קיבלו פתרון`)),h('section','card kpi',h('b','num no',cut.length),h('span',0,cut.length===1?'שיעור אחד בוטל':'שיעורים בוטלו')),h('section','card kpi',h('b','num',avg(ds)),h('span',0,'מורים חסרים יום מלא, בממוצע ליום'))),
-    h('div','two',h('section','card',h('h2',0,'מי החליף/ה בהכי הרבה שיעורים'),helped.length?bars(helped,x=>x,'gold'):h('p','fine','אין')),h('section','card',h('h2',0,long?'מורים שחסרו יום מלא, ממוצע ליום בכל שבוע':'כמה מורים חסרו יום מלא'),chart)),
-    h('div','two',h('div','stack',byClass(ds)),held(ds)||(ds.length>9?rhythm(ds):null))]};
+    classCard,h('div','two',h('section','card',h('h2',0,'מי החליף/ה בהכי הרבה שיעורים'),helped.length?bars(helped,x=>x,'gold'):h('p','fine','אין')),h('section','card',h('h2',0,long?'מורים שחסרו יום מלא, ממוצע ליום בכל שבוע':'כמה מורים חסרו יום מלא'),chart)),
+    held(ds)||(ds.length>9?rhythm(ds):null),noClass]};
 const byClass=(ds)=>{const m={},cut=ds.flatMap(d=>real(d).filter(l=>l.kind==='cancel').map(l=>({...l,date:d.date})));cut.forEach(l=>rooms(l).forEach(c=>(m[c]=m[c]||[]).push(l)));
   const all=[...new Set([...S.days.flatMap(d=>d.lessons.flatMap(classes)),...S.tt.flatMap(x=>classes({cls:x.c}))])],wide=Object.keys(m).filter(c=>!all.includes(c)).sort();
   const tile=(c,name)=>{const n=(m[c]||[]).length,b=btn(`cell ${n?'no':'yes'}${ui.room===c?' on':''}`,()=>set({room:ui.room===c?'':c}),h('b',0,name||c),h('small',0,n===1?'1 בוטל':`${n} בוטלו`));b.setAttribute('aria-pressed',ui.room===c);return b};
