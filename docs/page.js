@@ -14,6 +14,12 @@ const mins=(t)=>+t.slice(0,2)*60+ +t.slice(3),bell=(n)=>BELLS.find(b=>b[0]===+n)
 const many=(n,one,more)=>n===1?one:`${n} ${more}`;
 const people=(d,...t)=>d.people.filter(p=>t.includes(p.type)).map(p=>p.name);
 const real=(d)=>d.lessons.filter(l=>l.kind!=='swap'),bad=(l)=>l.kind==='cancel'||l.kind==='open',ok=(l)=>l.kind==='sub'||l.kind==='split';
+// how much of the day a teacher missed. Only a timetable can tell a full day from a part of one.
+const missed=(d,n)=>{const hs=new Set(d.lessons.filter(l=>l.absent===n&&l.kind!=='swap').map(l=>l.hour)),own=new Set(S.tt.filter(x=>x.c&&x.t===n&&x.d===wd(d.date)).map(x=>x.h));
+  return{date:d.date,n:hs.size,hours:[...hs].sort((a,b)=>a-b),full:own.size?!hs.size||[...own].every(x=>hs.has(x)):null}};
+const hoursText=(x)=>x.full?'יום מלא':x.n===1?`שעה ${x.hours[0]}`:x.n?`שעות ${x.hours.join(', ')}`:'בלי פירוט';
+const offText=(xs)=>{const f=xs.filter(x=>x.full).length,p=xs.filter(x=>x.full===false).length,u=xs.filter(x=>x.full===null),k=u.reduce((s,x)=>s+x.n,0);
+  return[f&&many(f,'יום מלא','ימים מלאים'),p&&many(p,'יום חלקי','ימים חלקיים'),u.length&&(k?many(k,'שיעור שהוחסר','שיעורים שהוחסרו'):many(u.length,'יום בלי פירוט','ימים בלי פירוט'))].filter(Boolean).join(', ')};
 const past=()=>S.days.filter(d=>d.date<=today());
 const last=()=>(past().slice(-1)[0]||S.days[0])?.date;
 const autoDay=()=>{const n=S.days.find(d=>d.date>today());return(+clock().slice(0,2)>=20||wd(today())>4)&&n?n.date:last()};
@@ -64,7 +70,7 @@ const home=()=>{
   const stat=(n,t)=>h('div','stat',h('b',0,n),h('span',0,t));
   const hero=h('section','hero '+(alarm?'red':nod?'amber':'green'),h('div','when',h('span',0,`${isT?'היום, ':date===add(today(),1)?'מחר, ':''}${dayName(date)} ${short(date)}`),h('span','now',nowLine())),h('h1',0,title),
     h('div','stats',stat(gone.length,'מורים חסרים'),stat(done,'שיעורים כוסו'),stat(open+cut,open?'בלי מחליף':'בוטלו')));
-  const who=h('section','card',h('h2',0,isT?'מי חסר היום:':date===add(today(),1)?'מי חסר מחר:':'מי חסר:'),gone.length?h('div','names',gone.map(n=>btn('name',()=>set({tab:'staff',who:n,q:''}),n))):h('p','fine','כולם נוכחים'));
+  const who=h('section','card',h('h2',0,isT?'מי חסר היום:':date===add(today(),1)?'מי חסר מחר:':'מי חסר:'),gone.length?h('div','names',gone.map(n=>btn('name',()=>set({tab:'staff',who:n,q:''}),n,h('small',0,hoursText(missed(d,n)))))):h('p','fine','כולם נוכחים'));
   const gap=h('section','card',h('h2',0,'שיעורים בלי מחליף'),miss.length?h('ul','gaps',miss.map(l=>h('li',l.kind,h('b','hr',l.hour===99?'?':l.hour),h('div',0,h('b',0,l.cls?cls(l.cls):l.absent),h('span',0,l.kind==='nodetail'?'אין פירוט שיעורים בגאנט':`במקום ${l.absent}`)),h('em',0,l.kind==='cancel'?'בוטל':l.kind==='open'?'אין מחליף':'לבדיקה')))):h('p','fine','אין. הכול מכוסה'));
   if(blank)return[needLink(),strip,h('section','hero none',h('div','when',h('span',0,`היום, ${dayName(today())} ${short(today())}`),h('span','now',nowLine())),h('h1',0,'אין נתונים להיום'),h('p',0,S.sync?.status==='failed'&&S.sync.note?S.sync.note:'הגאנט של היום עוד לא נקלט')),notice()];
   return[needLink(),strip,hero,date===autoDay()?notice():null,h('div','two',who,gap),week(w,date),plan(d)]};
@@ -112,21 +118,21 @@ const held=(ds)=>{if(!S.tt.length)return null;const m={};ds.forEach(d=>{const pl
   return h('section','card',h('h2',0,'שיעורים שהתקיימו'),h('h3',0,'כיתות'),list('c'),h('h3',0,'מקצועות'),list('s'))};
 
 /* ---- teachers ---- */
-const table=()=>{const m={},g=(n)=>m[n]||(m[n]={n,off:[],gave:[],lost:0});inSpan().forEach(d=>{const off=new Set(people(d,'absent'));off.forEach(n=>g(n).off.push(d.date));d.lessons.forEach(l=>{if(l.kind==='swap')return;if(off.has(l.absent))g(l.absent).lost++;if(l.kind==='sub')subs(l).forEach(n=>g(n).gave.push({...l,date:d.date}))})});return m};
+const table=()=>{const m={},g=(n)=>m[n]||(m[n]={n,off:[],gave:[],lost:0});inSpan().forEach(d=>{const off=new Set(people(d,'absent'));off.forEach(n=>g(n).off.push(missed(d,n)));d.lessons.forEach(l=>{if(l.kind==='swap')return;if(off.has(l.absent))g(l.absent).lost++;if(l.kind==='sub')subs(l).forEach(n=>g(n).gave.push({...l,date:d.date}))})});return m};
 const staff=()=>{const m=table(),all=Object.values(m).sort((a,b)=>a.n.localeCompare(b.n,'he')),box=h('div','staff');if(ui.who&&!m[ui.who])all.unshift({n:ui.who,off:[],gave:[],lost:0});
-  const fill=()=>{box.replaceChildren(...all.filter(t=>t.n.includes(ui.q.trim())).map(t=>{const on=ui.who===t.n,b=btn('person'+(on?' on':''),()=>{ui.who=on?'':t.n;fill()},h('b',0,t.n),h('span',t.off.length?'off':'zero',t.off.length?many(t.off.length,'יום היעדרות','ימי היעדרות'):'לא נעדר/ה'),h('span',t.gave.length?'gave':'zero',t.gave.length?many(t.gave.length,'מילוי מקום','מילויי מקום'):'לא מילא/ה מקום'));b.setAttribute('aria-expanded',on);
-    return h('div',0,b,on?h('div','more',t.off.length?h('p',0,h('b',0,'נעדר/ה: '),t.off.map(x=>`${dayName(x)} ${short(x)}`).join(', ')):null,t.gave.length?h('ul','lines',t.gave.map(l=>h('li',0,h('b',0,cls(l.cls)),h('span',0,`${dayName(l.date)} ${short(l.date)}, שעה ${l.hour}`),h('small',0,`במקום ${l.absent}`)))):null,!t.off.length&&!t.gave.length?h('p',0,'אין רישומים בתקופה הזו'):null):null)}));if(!box.children.length)box.append(h('p','fine','לא נמצא מורה בשם הזה'))};
+  const fill=()=>{box.replaceChildren(...all.filter(t=>t.n.includes(ui.q.trim())).map(t=>{const on=ui.who===t.n,b=btn('person'+(on?' on':''),()=>{ui.who=on?'':t.n;fill()},h('b',0,t.n),h('span',t.off.length?'off':'zero',t.off.length?offText(t.off):'לא נעדר/ה'),h('span',t.gave.length?'gave':'zero',t.gave.length?many(t.gave.length,'מילוי מקום','מילויי מקום'):'לא מילא/ה מקום'));b.setAttribute('aria-expanded',on);
+    return h('div',0,b,on?h('div','more',t.off.length?h('p',0,h('b',0,'נעדר/ה: '),t.off.map(x=>`${dayName(x.date)} ${short(x.date)} (${hoursText(x)})`).join(' · ')):null,t.gave.length?h('ul','lines',t.gave.map(l=>h('li',0,h('b',0,cls(l.cls)),h('span',0,`${dayName(l.date)} ${short(l.date)}, שעה ${l.hour}`),h('small',0,`במקום ${l.absent}`)))):null,!t.off.length&&!t.gave.length?h('p',0,'אין רישומים בתקופה הזו'):null):null)}));if(!box.children.length)box.append(h('p','fine','לא נמצא מורה בשם הזה'))};
   const q=h('input','search');q.type='search';q.placeholder='חיפוש מורה';q.setAttribute('aria-label','חיפוש מורה');q.value=ui.q;q.oninput=()=>{ui.q=q.value;fill()};fill();
   return[h('div','bar2',toggle(),q),box]};
 
 /* ---- monthly report ---- */
 const report=()=>{const ms=[...new Set(past().map(d=>d.date.slice(0,7)))].reverse(),mo=ms.includes(ui.month)?ui.month:ms[0];if(!mo)return[h('p','fine','אין עדיין נתונים')];
-  const name=(m)=>`${MONTHS[+m.slice(5)-1]} ${m.slice(0,4)}`,ds=past().filter(d=>d.date.slice(0,7)===mo),ls=ds.flatMap(d=>real(d).map(l=>({...l,date:d.date}))),n=(k)=>ls.filter(l=>l.kind===k).length,m={},g=(x)=>m[x]||(m[x]=[x,0,0,0]);
-  ds.forEach(d=>{const off=new Set(people(d,'absent'));off.forEach(x=>g(x)[1]++);real(d).forEach(l=>{if(off.has(l.absent))g(l.absent)[2]++;if(l.kind==='sub')subs(l).forEach(n=>g(n)[3]++)})});
+  const name=(m)=>`${MONTHS[+m.slice(5)-1]} ${m.slice(0,4)}`,ds=past().filter(d=>d.date.slice(0,7)===mo),ls=ds.flatMap(d=>real(d).map(l=>({...l,date:d.date}))),n=(k)=>ls.filter(l=>l.kind===k).length,m={},g=(x)=>m[x]||(m[x]=[x,[],0,0]);
+  ds.forEach(d=>{const off=new Set(people(d,'absent'));off.forEach(x=>{const y=missed(d,x);g(x)[1].push(y);g(x)[2]+=y.n});real(d).forEach(l=>{if(l.kind==='sub')subs(l).forEach(n=>g(n)[3]++)})});
   const tb=(head,rows)=>h('table',0,h('thead',0,h('tr',0,head.map(x=>h('th',0,x)))),h('tbody',0,rows.map(r=>h('tr',0,r.map(c=>h('td',0,c))))));
   const sel=h('select','search');sel.setAttribute('aria-label','בחירת חודש');sel.append(...ms.map(x=>new Option(name(x),x)));sel.value=mo;sel.onchange=()=>set({month:sel.value});const cut=ls.filter(l=>l.kind==='cancel');
   return[h('div','bar2',sel,btn('btn',()=>window.print(),'הדפסה או שמירה'),btn('quiet',()=>ganttOpen(),'ניהול הגאנט')),h('section','card sheet',h('h2',0,`דוח חודשי, ${name(mo)}`),h('p',0,`${ds.length} ימי לימודים שנקלטו. ${ls.length} שיעורים דרשו מענה: ${n('sub')} קיבלו מחליף, ${n('split')} פוצלו או אוחדו, ${n('cancel')} בוטלו${n('open')?`, ${n('open')} בלי מחליף`:''}.`),
-    h('h3',0,'מורים'),tb(['שם','ימי היעדרות','שיעורים שדרשו מענה','מילויי מקום'],Object.values(m).sort((a,b)=>a[0].localeCompare(b[0],'he'))),h('h3',0,'שיעורים שבוטלו'),cut.length?tb(['יום','שעה','כיתה','מורה'],cut.map(l=>[`${dayName(l.date)} ${short(l.date)}`,l.hour,cls(l.cls),l.absent])):h('p',0,'לא בוטלו שיעורים.'))]};
+    h('h3',0,'מורים'),tb(['שם',...(S.tt.length?['ימים מלאים','ימים חלקיים']:[]),'שיעורים שהוחסרו','מילויי מקום'],Object.values(m).sort((a,b)=>a[0].localeCompare(b[0],'he')).map(([x,o,l,k])=>[x,...(S.tt.length?[o.filter(y=>y.full).length,o.filter(y=>y.full===false).length]:[]),l,k])),h('h3',0,'שיעורים שבוטלו'),cut.length?tb(['יום','שעה','כיתה','מורה'],cut.map(l=>[`${dayName(l.date)} ${short(l.date)}`,l.hour,cls(l.cls),l.absent])):h('p',0,'לא בוטלו שיעורים.'))]};
 
 /* ---- frame ---- */
 let drawn='';
