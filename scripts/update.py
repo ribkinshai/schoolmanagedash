@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 TZ = ZoneInfo("Asia/Jerusalem")
 OUT = Path(__file__).resolve().parent.parent / "docs" / "data.enc.json"
+ASK = Path(__file__).resolve().parent.parent / "link.enc.json"
 ITER = 600_000
 WEEKDAY = {"א": 6, "ב": 0, "ג": 1, "ד": 2, "ה": 3, "ו": 4}
 SUBJECTS = {"אנגלית", "מתמטיקה", "חינוך", "פיננסי", "לשון", "היסטוריה", "אזרחות", "ספרות", "מדעים",
@@ -202,7 +203,9 @@ def merge(state, table, now):
         if unread:
             notes.append(f"{unread} שורות לא פוענחו ב־{d.day}.{d.month}")
         if not day["lessons"] and not day["people"]:
-            continue
+            closed = re.search(r"חופש|אין לימודים|(?<!\w)חג(?!\w)", " ".join(x for t, ls in table[d].items() if "הודעות" in t for x in ls))
+            if d > today or closed or unread:
+                continue  # not published yet, or no school; otherwise a day with nobody missing
         old = days.get(key)
         if old and d <= today and len(day["lessons"]) * 2 < len(old["lessons"]):
             notes.append(f"יום {d.day}.{d.month} נשאר כפי שהיה, כי רוב השיעורים נעלמו מהגאנט")
@@ -294,40 +297,98 @@ def slot_start(now):
                 return t
 
 
+def doc_id(link):
+    m = re.search(r"/(?:document|file)/(?:u/\d+/)?d/([\w-]{20,})", link or "")
+    return m and m[1]
+
+
+def fetch(doc, today):
+    req = urllib.request.Request(f"https://docs.google.com/document/d/{doc}/export?format=html", headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            html = r.read().decode("utf-8", "replace")
+    except Exception:
+        raise ReadError("המסמך לא נפתח. צריך לאפשר צפייה לכל מי שיש לו קישור") from None
+    return read_table(html, today)
+
+
+def asked(password):
+    """The link sent from the site: {"url", "ref"}, locked with the site password."""
+    if not ASK.exists():
+        return None
+    try:
+        box = json.loads(ASK.read_text())
+        key = derive(password, unb64(box["salt"]), box["iter"])
+        return json.loads(AESGCM(key).decrypt(unb64(box["iv"]), unb64(box["data"]), None))
+    except Exception:
+        print("The link sent from the site cannot be opened; it is ignored.")
+        return None
+
+
+def take_new_link(state, ask, today):
+    """Adopt a link sent from the site only if it opens and is not a past week."""
+    try:
+        doc = doc_id(ask.get("url"))
+        if not doc:
+            raise ReadError("זה לא קישור למסמך של גוגל")
+        table = fetch(doc, today)
+        if max(table) < today:
+            raise ReadError("הקישור מוביל לשבוע שכבר עבר")
+        state["links"] = [doc] + [x for x in state["links"] if x != doc][:1]
+        state["link"] = {"ref": ask["ref"], "ok": True, "from": min(table).isoformat(), "to": max(table).isoformat()}
+        print("New link: accepted.")
+    except ReadError as e:
+        state["link"] = {"ref": ask["ref"], "ok": False, "note": str(e)}
+        print("New link: refused.")
+
+
 def main():
-    typed, link = os.environ.get("SITE_PASSWORD", ""), os.environ.get("GANTT_URL", "")
+    typed, secret = os.environ.get("SITE_PASSWORD", ""), doc_id(os.environ.get("GANTT_URL", ""))
     password = tidy(typed)
     if len(password) < 12:
         sys.exit("SITE_PASSWORD is missing or shorter than 12 characters.")
-    m = re.search(r"/document/d/([\w-]+)", link)
-    if not m:
-        sys.exit("GANTT_URL is missing or is not a Google document link.")
     now = datetime.now(TZ)
+    today = now.date()
     state, salt, relock = load(password, typed)
     timetable = os.environ.get("TIMETABLE", "")
     if timetable.strip():
         state["timetable"] = read_timetable(timetable)
         print("Timetable lines:", len(state["timetable"]))
+    if secret and secret != state.get("secret"):
+        state["links"] = [secret] + [x for x in state.get("links", []) if x != secret][:1]
+        state["secret"] = secret
+    ask = asked(password)
+    fresh = bool(ask) and ask.get("ref") != state.get("link", {}).get("ref")
+    if not state.get("links") and not fresh:
+        sys.exit("GANTT_URL is missing or is not a Google document link.")
     ok = state["sync"].get("okAt")
-    if os.environ.get("FORCE") != "yes" and not relock and ok and datetime.fromisoformat(ok) >= slot_start(now):
+    if os.environ.get("FORCE") != "yes" and not relock and not fresh and ok and datetime.fromisoformat(ok) >= slot_start(now):
         print("Nothing due.")
         return
+    if fresh:
+        state.setdefault("links", [])
+        take_new_link(state, ask, today)
     stamp, failed = now.isoformat(timespec="seconds"), False
     try:
-        req = urllib.request.Request(f"https://docs.google.com/document/d/{m[1]}/export?format=html", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            html = r.read().decode("utf-8", "replace")
+        if not state["links"]:
+            raise ReadError("עוד לא נטען קישור לגאנט")
+        table = fetch(state["links"][0], today)
+        # A new week can be loaded before the current one ends: today then still comes from the previous document.
+        if today.weekday() not in (4, 5) and today not in table and len(state["links"]) > 1:
+            try:
+                table = {**fetch(state["links"][1], today), **table}
+            except ReadError:
+                pass
         before = json.loads(json.dumps(state["days"]))
-        table = read_table(html, now.date())
         changed, notes = merge(state, table, now)
-        state["news"] = {"since": ok, "at": stamp, "items": news(before, state["days"], now.date())}
+        state["news"] = {"since": ok, "at": stamp, "items": news(before, state["days"], today)}
         state["sync"] = {"okAt": stamp, "triedAt": stamp, "status": "ok", "note": "; ".join(notes)}
-        if now.weekday() not in (4, 5) and max(table) < now.date():
+        if today.weekday() not in (4, 5) and max(table) < today:
             raise ReadError("הגאנט שבקישור עדיין מציג שבוע קודם")
         print(f"Read ok. Days changed: {changed}. Notes: {len(notes)}. Days stored: {len(state['days'])}.")
     except Exception as e:
         failed = True
-        note = str(e) if isinstance(e, ReadError) else "הגאנט לא נפתח"
+        note = str(e) if isinstance(e, ReadError) else "הגאנט לא נקרא"
         state["sync"] = {**state["sync"], "okAt": ok, "triedAt": stamp, "status": "failed", "note": note}
         print("Read failed:", type(e).__name__)
     save(state, password, salt)
