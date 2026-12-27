@@ -90,7 +90,7 @@ def read_table(html, today):
     raise ReadError("טבלת הגאנט לא נמצאה")
 
 
-READER = 2  # raise it when lines are read differently: the stored weeks are then read again
+READER = 4  # raise it when lines are read differently: the stored weeks are then read again
 BELLS = [(1, 500, 545), (2, 545, 590), (3, 610, 655), (4, 655, 700), (5, 715, 760), (6, 760, 805), (7, 810, 850), (8, 850, 890), (9, 895, 935)]
 GRADE = "[זחטי]"
 FILLER = {"כיתה", "כיתות", "שכבת", "שכבה", "קבוצת", "קבוצות", "קבוצה", "הקבצת", "הקבצה", "הקבצות", "שתי", "דיבייט", "מגמת", "מגמה", "של", "עם"}
@@ -289,9 +289,69 @@ def next_school_day(d):
     return d
 
 
+LEFT = "מורה שעזבה"
+
+
+def by_timetable(state, days):
+    """The same names as in the timetable. A first name that fits several teachers is settled by the lessons that were missed."""
+    alias, plan = state.get("alias", {}), state.get("timetable", [])
+    teachers = {x["t"] for x in plan}
+    ok = lambda n: alias.get(n, n) or LEFT  # an empty name marks a teacher who left the school
+    for d in days:
+        wd = (date.fromisoformat(d["date"]).weekday() + 1) % 7
+        fix = {}
+        for p in d["people"]:
+            n = p["name"]
+            first = re.sub(r"\s*\(.*$", "", n)
+            same = [t for t in teachers if t.startswith(first + " ")]
+            if n in alias or n in teachers or len(same) < 2:
+                continue
+            mine = {(l["hour"], l["cls"][:1]) for l in d["lessons"] if l["absent"] == n}
+            score = sorted(((len({(x["h"], x["c"][0]) for x in plan if x["t"] == t and x["d"] == wd} & mine), t) for t in same), reverse=True)
+            if score[0][0] > score[1][0]:
+                fix[n] = score[0][1]
+        seen = {}
+        for p in d["people"]:
+            n = fix.get(p["name"], ok(p["name"]))
+            if n not in seen or p["type"] == "absent":
+                seen[n] = p["type"]
+        seen.pop(LEFT, None)
+        d["people"] = [{"name": n, "type": t} for n, t in seen.items()]
+        for l in d["lessons"]:
+            l["absent"], l["sub"] = fix.get(l["absent"], ok(l["absent"])), ok(l["sub"]) if l["sub"] else ""
+            if l.get("also"):
+                l["also"] = [ok(n) for n in l["also"]]
+
+
+def not_in_class(rows):
+    """Lessons that did not take place anyway: a class on a trip, or a whole grade in an exam."""
+    pick = lambda word: [x for t, ls in rows.items() if word in t for x in ls]
+    out = []
+    for line in pick("יציאות"):
+        if not re.search(r"יום שדה|טיול", line):
+            continue
+        found = re.findall(rf"(?<!\w)({GRADE})'?\s?(\d)(?!\d)", line)
+        whole = re.search(rf"(?:שכבת\s+|\s)({GRADE})'?\s*$", line)
+        out += [{"c": a + b} for a, b in found] or ([{"c": whole[1]}] if whole else [])
+    tests = pick("מבחנים")
+    for i, line in enumerate(tests):
+        g = re.search(rf"שכבת\s+({GRADE})'?(?!\w)", line)
+        if "מבחן" not in line or not g:
+            continue
+        for x in [line] + tests[i + 1:i + 4]:
+            if x is not line and "מבחן" in x:
+                break
+            m = re.search(r"שעות\s*(\d)\s*[+-]\s*(\d)", x)
+            if m:
+                a, b = sorted((int(m[1]), int(m[2])))
+                out.append({"c": g[1], "h": list(range(a, b + 1))})
+                break
+    return out
+
+
 def merge(state, table, now, lost=None):
     today, days = now.date(), {d["date"]: d for d in state["days"]}
-    known = every_name(days.values())
+    known = every_name(days.values()) | {x["t"] for x in state.get("timetable", [])}
     changed, notes = 0, []
     for d in sorted(table):
         if d > today and not ((now.hour >= 19 or today.weekday() in (4, 5)) and d == next_school_day(today)):
@@ -308,12 +368,14 @@ def merge(state, table, now, lost=None):
         if old and d <= today and len(day["lessons"]) * 2 < len(old["lessons"]):
             notes.append(f"יום {d.day}.{d.month} נשאר כפי שהיה, כי רוב השיעורים נעלמו מהגאנט")
             continue
-        new = {"date": key, **day}
+        away = not_in_class(table[d])
+        new = {"date": key, **day, **({"away": away} if away else {})}
         if new != old:
             days[key], changed = new, changed + 1
         known |= every_name([new])
     state["days"] = [days[k] for k in sorted(days)]
     tidy_names(state["days"])
+    by_timetable(state, state["days"])
     return changed, notes
 
 
@@ -374,15 +436,18 @@ def read_timetable(text):
     text = text.strip()
     if text.startswith("gz:"):
         text = gzip.decompress(unb64(text[3:])).decode()
-    rows = []
+    rows, alias = [], {}
     for i, r in enumerate(csv.reader(text.splitlines()), 1):
         r = [clean(x) for x in r]
         if not any(r) or r[0] == "מורה":
             continue
+        if r[0] == "=" and len(r) == 3:  # two spellings of one person: =,as written,name to show
+            alias[r[1]] = r[2]
+            continue
         if len(r) != 5 or r[2].strip("'") not in "אבגדהו" or not r[3].isdigit():
             sys.exit(f"TIMETABLE: line {i} is not in the expected form.")
         rows.append({"t": r[0], "s": r[1], "d": "אבגדהו".index(r[2].strip("'")), "h": int(r[3]), "c": r[4].replace("'", "").replace(" ", "")})
-    return rows
+    return rows, alias
 
 
 def slot_start(now):
@@ -481,7 +546,7 @@ def main():
     state, salt, relock = load(password, typed)
     timetable = os.environ.get("TIMETABLE", "")
     if timetable.strip():
-        state["timetable"] = read_timetable(timetable)
+        state["timetable"], state["alias"] = read_timetable(timetable)
         print("Timetable lines:", len(state["timetable"]))
     if secret and secret != state.get("secret"):
         state["links"] = [secret] + [x for x in state.get("links", []) if x != secret][:1]
@@ -497,9 +562,10 @@ def main():
     if fresh:
         state.setdefault("links", [])
         take_new_links(state, ask, now)
-    before = json.loads(json.dumps(state["days"]))
     if state.get("reader") != READER:
         read_again(state, ask, now)
+    by_timetable(state, state["days"])
+    before = json.loads(json.dumps(state["days"]))
     stamp, failed = now.isoformat(timespec="seconds"), False
     try:
         if not state["links"]:
