@@ -492,7 +492,8 @@ def asked(password):
 def take_new_links(state, ask, now):
     """Links sent from the site. A past week is added to the history; the current or a coming week is read from now on."""
     today, items, lost, tables = now.date(), [], [], []
-    for url in dict.fromkeys(ask.get("urls") or [ask.get("url")]):
+    # The update button sends no link: the current document is simply read again.
+    for url in dict.fromkeys(ask.get("urls") or ([] if ask.get("refresh") else [ask.get("url")])):
         doc = doc_id(url)
         try:
             if not doc:
